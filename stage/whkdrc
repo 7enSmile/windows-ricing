@@ -1,0 +1,115 @@
+# Omarchy (v4.6.3) hotkeys for Komorebi on Windows.
+# https://github.com/omacom/omarchy/tree/v4.6.3/default/hypr/bindings
+#
+# Edit this file, then restart whkd (or run the Restart-Komorebi helper).
+# Key names are whkd/win-hotkeys names: win=Super, oem_minus=-, oem_plus==.
+
+.shell pwsh
+
+# ----- Omarchy menu -> Flow Launcher ------------------------------------------
+win + space             : & '{{USER_HOME}}\.config\komorebi-omarchy\Open-FlowLauncher.ps1'
+win + k                 : komorebic toggle-shortcuts
+
+# ----- Close / minimize / window state --------------------------------------
+win + w                 : komorebic close
+win + q                 : komorebic close
+win + m                 : komorebic minimize
+
+win + t                 : komorebic toggle-float
+win + f                 : komorebic toggle-monocle
+win + alt + f           : komorebic toggle-maximize
+win + j                 : komorebic flip-layout horizontal
+win + l                 : komorebic cycle-layout next
+win + alt + l           : komorebic cycle-layout previous
+
+# ----- Focus / swap ----------------------------------------------------------
+win + left              : komorebic focus left
+win + right             : komorebic focus right
+win + up                : komorebic focus up
+win + down              : komorebic focus down
+
+win + shift + left      : komorebic move left
+win + shift + right     : komorebic move right
+win + shift + up        : komorebic move up
+win + shift + down      : komorebic move down
+
+# ----- Workspaces: Super+N go, Super+Shift+N move with focus ----------------
+win + 1                 : komorebic focus-workspace 0
+win + 2                 : komorebic focus-workspace 1
+win + 3                 : komorebic focus-workspace 2
+win + 4                 : komorebic focus-workspace 3
+win + 5                 : komorebic focus-workspace 4
+win + 6                 : komorebic focus-workspace 5
+win + 7                 : komorebic focus-workspace 6
+win + 8                 : komorebic focus-workspace 7
+win + 9                 : komorebic focus-workspace 8
+win + 0                 : komorebic focus-workspace 9
+
+win + shift + 1         : komorebic move-to-workspace 0
+win + shift + 2         : komorebic move-to-workspace 1
+win + shift + 3         : komorebic move-to-workspace 2
+win + shift + 4         : komorebic move-to-workspace 3
+win + shift + 5         : komorebic move-to-workspace 4
+win + shift + 6         : komorebic move-to-workspace 5
+win + shift + 7         : komorebic move-to-workspace 6
+win + shift + 8         : komorebic move-to-workspace 7
+win + shift + 9         : komorebic move-to-workspace 8
+win + shift + 0         : komorebic move-to-workspace 9
+
+win + shift + alt + 1   : komorebic send-to-workspace 0
+win + shift + alt + 2   : komorebic send-to-workspace 1
+win + shift + alt + 3   : komorebic send-to-workspace 2
+win + shift + alt + 4   : komorebic send-to-workspace 3
+win + shift + alt + 5   : komorebic send-to-workspace 4
+win + shift + alt + 6   : komorebic send-to-workspace 5
+win + shift + alt + 7   : komorebic send-to-workspace 6
+win + shift + alt + 8   : komorebic send-to-workspace 7
+win + shift + alt + 9   : komorebic send-to-workspace 8
+win + shift + alt + 0   : komorebic send-to-workspace 9
+
+win + tab               : komorebic cycle-workspace next
+win + shift + tab       : komorebic cycle-workspace previous
+win + ctrl + tab        : komorebic focus-last-workspace
+
+# Scratchpad: one extra workspace; Super+S focuses it or returns to the last one.
+win + s                 : & '{{USER_HOME}}\.config\komorebi-omarchy\Toggle-Scratchpad.ps1'
+win + alt + s           : komorebic send-to-named-workspace scratchpad
+
+# ----- Monitors --------------------------------------------------------------
+ctrl + alt + tab            : komorebic cycle-monitor next
+ctrl + alt + shift + tab    : komorebic cycle-monitor previous
+
+# ----- Resize: 100 px; +Alt 25 px; +Ctrl 300 px ------------------------------
+# Super+Minus expands left, Super+Equal shrinks left.
+# Super+Shift+Minus shrinks up, Super+Shift+Equal expands down.
+win + oem_minus                 : komorebic resize-delta 100; komorebic resize-edge left increase
+win + oem_plus                  : komorebic resize-delta 100; komorebic resize-edge left decrease
+win + shift + oem_minus         : komorebic resize-delta 100; komorebic resize-edge up decrease
+win + shift + oem_plus          : komorebic resize-delta 100; komorebic resize-edge down increase
+
+win + alt + oem_minus           : komorebic resize-delta 25; komorebic resize-edge left increase
+win + alt + oem_plus            : komorebic resize-delta 25; komorebic resize-edge left decrease
+win + shift + alt + oem_minus   : komorebic resize-delta 25; komorebic resize-edge up decrease
+win + shift + alt + oem_plus    : komorebic resize-delta 25; komorebic resize-edge down increase
+
+win + ctrl + oem_minus          : komorebic resize-delta 300; komorebic resize-edge left increase
+win + ctrl + oem_plus           : komorebic resize-delta 300; komorebic resize-edge left decrease
+win + shift + ctrl + oem_minus  : komorebic resize-delta 300; komorebic resize-edge up decrease
+win + shift + ctrl + oem_plus   : komorebic resize-delta 300; komorebic resize-edge down increase
+
+# ----- Applications (the subset installed on this PC) ------------------------
+win + return                : Start-Process pwsh
+win + shift + return        : Start-Process "$env:LOCALAPPDATA\imput\Helium\Application\chrome.exe"
+win + shift + b             : Start-Process "$env:LOCALAPPDATA\imput\Helium\Application\chrome.exe"
+win + shift + alt + b       : Start-Process "$env:LOCALAPPDATA\imput\Helium\Application\chrome.exe" -ArgumentList '--incognito'
+win + shift + f             : Start-Process explorer.exe
+win + shift + n             : Start-Process 'C:\Program Files\Notepad++\notepad++.exe'
+win + shift + q             : Start-Process calc.exe
+
+# ----- Input language: Win+I stays free for native Windows Settings ----------
+# Win+Shift+I mirrors Omarchy's reverse-switch chord; clicking RU/EN also works.
+win + shift + i             : & '{{USER_HOME}}\.config\komorebi-omarchy\Switch-InputLanguage.ps1'
+
+# ----- Optional service hotkeys (not part of Omarchy) -----------------------
+win + alt + r               : & '{{USER_HOME}}\.config\komorebi-omarchy\Restart-KomorebiHotkeys.ps1'
+win + alt + p               : komorebic toggle-pause

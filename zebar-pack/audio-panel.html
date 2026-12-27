@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Звук</title>
+  <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+  <div id="panel" role="dialog" aria-label="Звук" style="--arrow-right: 140px">
+    <header class="hero">
+      <span class="hero-icon" id="heroMark" aria-hidden="true"></span>
+      <div class="who">
+        <span class="title" id="title">Звук</span>
+        <span class="meta" id="meta">Проверка устройства…</span>
+      </div>
+      <button class="mute-button" id="mute" type="button" aria-label="Выключить или включить звук"></button>
+    </header>
+
+    <div class="message hidden" id="status" role="status"></div>
+
+    <section>
+      <div class="section-head">
+        <h2>Громкость</h2>
+        <span class="count" id="volumeValue"></span>
+      </div>
+      <div class="volume-slider">
+        <input id="volume" type="range" min="0" max="100" step="1" value="0" aria-label="Громкость">
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Устройство вывода</h2>
+        <span class="count" id="outputCount"></span>
+      </div>
+      <div class="rows" id="outputs"></div>
+    </section>
+
+    <footer><span>m — mute · колесо — громкость</span><span>Esc — закрыть</span></footer>
+  </div>
+  <script type="module" src="./audio-panel.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# Local logs and diagnostics
+*.log
+
+# Backups and generated per-user files never belong in the repository
+backup-before-install/
+backup-zebar/
+*.bak
+
+# Compiled launcher binaries are built locally by Install-All.ps1
+*.exe
+
+# OS and editor noise
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~

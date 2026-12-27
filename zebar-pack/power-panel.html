@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Питание</title>
+  <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+  <div id="panel" role="dialog" aria-label="Питание" style="--arrow-right: 3px">
+    <header class="hero">
+      <span class="hero-icon" id="heroMark" aria-hidden="true"></span>
+      <div class="who">
+        <span class="title">Питание</span>
+        <span class="meta">Сеанс Windows и питание компьютера</span>
+      </div>
+    </header>
+
+    <div class="message hidden" id="status" role="status"></div>
+
+    <section>
+      <div class="section-head">
+        <h2>Действия</h2>
+        <span class="count">Выберите действие</span>
+      </div>
+      <div class="rows" id="actions"></div>
+    </section>
+
+    <div class="confirm hidden" id="confirm" role="alertdialog" aria-live="assertive">
+      <div class="confirm-text" id="confirmText"></div>
+      <div class="confirm-actions">
+        <button type="button" id="cancel">Отмена</button>
+        <button type="button" class="proceed" id="proceed">Подтвердить</button>
+      </div>
+    </div>
+
+    <footer><span>опасные действия требуют подтверждения</span><span>Esc — закрыть</span></footer>
+  </div>
+  <script type="module" src="./power-panel.js"></script>
+</body>
+</html>

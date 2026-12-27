@@ -1,0 +1,240 @@
+/* Embedded Nerd Font (data URI) for the bar's icons and text. Keeping the font
+   inside the stylesheet makes the topbar independent of system font loading. */
+@import url('./bar-fonts.css');
+
+:root {
+  color-scheme: dark;
+  --bg: #000000;
+  --hover: #1a1a1a;
+  --fg: #f2f2f2;
+  --fg-dim: #a8a8a8;
+  --accent: #8d8d8d;
+  --muted: #5c5c5c;
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  user-select: none;
+  cursor: default;
+}
+
+body, button {
+  font-family: 'JetBrainsMono NF', 'JetBrainsMono Nerd Font', 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+}
+
+#bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  background: var(--bg);
+}
+
+.side {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.right {
+  justify-content: flex-end;
+  gap: 3px;
+}
+
+button {
+  appearance: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+button:hover {
+  background: var(--hover);
+}
+
+.clock {
+  padding: 0 8px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 26px;
+  white-space: pre;
+  letter-spacing: 0.1px;
+}
+
+.windows {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.win {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 320px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  color: var(--fg-dim);
+  line-height: 22px;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.win.focused {
+  background: #101010;
+  color: #ffffff;
+}
+
+.win:hover {
+  background: var(--hover);
+  color: #ffffff;
+}
+
+.win .label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.win .icon,
+.tray .icon {
+  display: block;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
+.win .icon { width: 14px; height: 14px; }
+
+.fallback-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: #343434;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+}
+
+.empty {
+  color: var(--muted);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.tray {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+}
+
+.tray-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 23px;
+  height: 22px;
+  border-radius: 4px;
+  opacity: 0.86;
+}
+
+.tray-icon:hover { opacity: 1; }
+
+.tray .icon { width: 16px; height: 16px; }
+
+.divider {
+  width: 1px;
+  height: 12px;
+  margin: 0 5px 0 8px;
+  background: #2b2b2b;
+  flex: 0 0 auto;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 25px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--fg);
+}
+
+.status .glyph {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.status.off { color: #666666; }
+
+.battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 3px 0 2px;
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.battery-glyph {
+  display: inline-block;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.battery-label { line-height: 22px; }
+.battery.low { color: #9b9b9b; }
+
+.language {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 28px;
+  margin-left: 3px;
+  padding: 0 5px;
+  border-radius: 4px;
+  color: var(--fg);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+
+.language:hover { color: #ffffff; }

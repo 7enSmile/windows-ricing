@@ -1,0 +1,171 @@
+{
+  "$schema": "https://github.com/glzr-io/zebar/raw/v3.0.0/resources/zpack-schema.json",
+  "name": "komorebi-omarchy",
+  "version": "1.3.0",
+  "description": "Komorebi topbar in Omarchy style: tray apps, audio and power panels, battery indicator on laptops, input language.",
+  "tags": [
+    "topbar"
+  ],
+  "previewImages": [],
+  "repositoryUrl": "",
+  "widgets": [
+    {
+      "name": "bar",
+      "htmlPath": "./bar.html",
+      "zOrder": "normal",
+      "shownInTaskbar": false,
+      "focused": false,
+      "resizable": false,
+      "transparent": true,
+      "includeFiles": [
+        "*.html",
+        "*.css",
+        "*.mjs",
+        "*.js",
+        "*.json",
+        "*.ttf",
+        "icons/**/*.png"
+      ],
+      "caching": {
+        "defaultDuration": 0,
+        "rules": []
+      },
+      "privileges": {
+        "shellCommands": [
+          {
+            "argsRegex": ".*",
+            "program": "powershell.exe"
+          },
+          {
+            "argsRegex": ".*",
+            "program": "explorer.exe"
+          }
+        ]
+      },
+      "presets": [
+        {
+          "name": "default",
+          "anchor": "top_left",
+          "offsetX": "0px",
+          "offsetY": "0px",
+          "width": "100%",
+          "height": "26px",
+          "monitorSelection": {
+            "type": "all"
+          },
+          "dockToEdge": {
+            "enabled": false,
+            "edge": "top",
+            "windowMargin": "0px"
+          }
+        }
+      ]
+    },
+    {
+      "name": "audio-panel",
+      "htmlPath": "./audio-panel.html",
+      "zOrder": "top_most",
+      "shownInTaskbar": false,
+      "focused": true,
+      "resizable": false,
+      "transparent": true,
+      "includeFiles": [
+        "*.html",
+        "*.css",
+        "*.mjs",
+        "*.js",
+        "*.json",
+        "*.ttf",
+        "icons/**/*.png"
+      ],
+      "caching": {
+        "defaultDuration": 0,
+        "rules": []
+      },
+      "privileges": {
+        "shellCommands": [
+          {
+            "argsRegex": ".*",
+            "program": "powershell.exe"
+          },
+          {
+            "argsRegex": ".*",
+            "program": "explorer.exe"
+          }
+        ]
+      },
+      "presets": [
+        {
+          "name": "default",
+          "anchor": "top_left",
+          "offsetX": "0px",
+          "offsetY": "0px",
+          "width": "100%",
+          "height": "100%",
+          "monitorSelection": {
+            "type": "index",
+            "match": 0
+          },
+          "dockToEdge": {
+            "edge": "top",
+            "windowMargin": "0px",
+            "enabled": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "power-panel",
+      "htmlPath": "./power-panel.html",
+      "zOrder": "top_most",
+      "shownInTaskbar": false,
+      "focused": true,
+      "resizable": false,
+      "transparent": true,
+      "includeFiles": [
+        "*.html",
+        "*.css",
+        "*.mjs",
+        "*.js",
+        "*.json",
+        "*.ttf",
+        "icons/**/*.png"
+      ],
+      "caching": {
+        "defaultDuration": 0,
+        "rules": []
+      },
+      "privileges": {
+        "shellCommands": [
+          {
+            "argsRegex": ".*",
+            "program": "powershell.exe"
+          },
+          {
+            "argsRegex": ".*",
+            "program": "explorer.exe"
+          }
+        ]
+      },
+      "presets": [
+        {
+          "name": "default",
+          "anchor": "top_left",
+          "offsetX": "0px",
+          "offsetY": "0px",
+          "width": "100%",
+          "height": "100%",
+          "monitorSelection": {
+            "type": "index",
+            "match": 0
+          },
+          "dockToEdge": {
+            "edge": "top",
+            "windowMargin": "0px",
+            "enabled": false
+          }
+        }
+      ]
+    }
+  ]
+}

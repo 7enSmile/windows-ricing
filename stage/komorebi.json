@@ -1,0 +1,74 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LGUG2Z/komorebi/v0.1.41/schema.json",
+  "window_hiding_behaviour": "Cloak",
+  "cross_monitor_move_behaviour": "Swap",
+  "default_workspace_padding": 2,
+  "default_container_padding": 1,
+  "global_work_area_offset": {
+    "left": 0,
+    "top": 26,
+    "right": 0,
+    "bottom": 0
+  },
+  "border": true,
+  "border_width": 2,
+  "border_offset": 0,
+  "border_style": "Rounded",
+  "border_implementation": "Komorebi",
+  "border_colours": {
+    "single": "#8d8d8d",
+    "stack": "#b6b6b6",
+    "monocle": "#8d8d8d",
+    "floating": "#b9b9b9",
+    "unfocused": "#1a1a1a",
+    "unfocused_locked": "#a4a4a4"
+  },
+  "mouse_follows_focus": false,
+  "window_container_behaviour": "Create",
+  "resize_delta": 100,
+  "float_rule_placement": "Center",
+  "toggle_float_placement": "CenterAndResize",
+  "ignore_rules": [
+    {
+      "kind": "Exe",
+      "id": "zebar.exe",
+      "matching_strategy": "Equals"
+    }
+  ],
+  "object_name_change_applications": [
+    {
+      "kind": "Exe",
+      "id": "zen.exe",
+      "matching_strategy": "Equals"
+    }
+  ],
+  "floating_applications": [
+    {
+      "kind": "Exe",
+      "id": "CalculatorApp.exe",
+      "matching_strategy": "Equals"
+    },
+    {
+      "kind": "Exe",
+      "id": "Taskmgr.exe",
+      "matching_strategy": "Equals"
+    }
+  ],
+  "monitors": [
+    {
+      "workspaces": [
+        { "name": "1", "layout": "BSP" },
+        { "name": "2", "layout": "BSP" },
+        { "name": "3", "layout": "BSP" },
+        { "name": "4", "layout": "BSP" },
+        { "name": "5", "layout": "BSP" },
+        { "name": "6", "layout": "BSP" },
+        { "name": "7", "layout": "BSP" },
+        { "name": "8", "layout": "BSP" },
+        { "name": "9", "layout": "BSP" },
+        { "name": "10", "layout": "BSP" },
+        { "name": "scratchpad", "layout": "BSP" }
+      ]
+    }
+  ]
+}

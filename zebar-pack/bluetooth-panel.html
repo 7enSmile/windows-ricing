@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bluetooth</title>
+  <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+  <div id="panel" role="dialog" aria-label="Bluetooth" style="--arrow-right: 106px">
+    <header class="hero">
+      <span class="hero-icon" id="heroMark" aria-hidden="true"></span>
+      <div class="who">
+        <span class="title" id="title">Bluetooth</span>
+        <span class="meta" id="meta">Проверка…</span>
+      </div>
+      <button class="switch hidden" id="radio" type="button" role="switch" aria-label="Bluetooth включить или выключить">
+        <span class="knob"></span>
+      </button>
+    </header>
+
+    <div class="message hidden" id="status" role="status"></div>
+
+    <section id="devicesBox">
+      <div class="section-head">
+        <h2>Сопряжённые устройства</h2>
+        <span class="count" id="count"></span>
+      </div>
+      <div class="rows" id="devices"></div>
+    </section>
+
+    <footer><span>r — обновить</span><span>Esc — закрыть</span></footer>
+  </div>
+  <script type="module" src="./bluetooth-panel.js"></script>
+</body>
+</html>

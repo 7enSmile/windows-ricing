@@ -1,0 +1,362 @@
+import * as zebar from './zebar.mjs';
+
+const BACKEND = '{{USER_HOME_ESCAPED}}\\.config\\komorebi-omarchy\\Bar-Backend.ps1';
+const POWERSHELL = 'powershell.exe';
+const $ = id => document.getElementById(id);
+
+const ICONS = {
+  volume: ['\u{F0581}', '\u{F057F}', '\u{F0580}', '\u{F057E}'],
+  mute: '\u{F075F}',
+  power: '\u{F011}',
+  battery: ['\u{F007A}', '\u{F007B}', '\u{F007C}', '\u{F007D}', '\u{F007E}', '\u{F007F}', '\u{F0080}', '\u{F0081}', '\u{F0082}', '\u{F0079}'],
+  batteryCharging: ['\u{F089C}', '\u{F0086}', '\u{F0087}', '\u{F0088}', '\u{F089D}', '\u{F0089}', '\u{F089E}', '\u{F008A}', '\u{F008B}', '\u{F0085}'],
+  batteryFull: '\u{F0085}',
+};
+
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+async function backend(...args) {
+  const result = await zebar.shellExec(POWERSHELL, [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKEND, ...args,
+  ]);
+  if (!result || !result.success) {
+    throw new Error((result && (result.stderr || result.stdout)) || 'bar backend failed');
+  }
+  const output = (result.stdout || '').trim();
+  return output ? JSON.parse(output) : null;
+}
+
+async function action(...args) {
+  try { await backend(...args); }
+  catch (err) { console.error('Topbar action failed:', err); }
+}
+
+// ----- Native providers ------------------------------------------------------
+const providers = zebar.createProviderGroup({
+  audio: { type: 'audio' },
+  keyboard: { type: 'keyboard', refreshInterval: 1000 },
+  systray: { type: 'systray' },
+});
+
+async function openPanel(name) {
+  try {
+    await zebar.startWidgetPreset(name, 'default', { packId: 'komorebi-omarchy' });
+  } catch (err) {
+    console.error('Could not open topbar panel:', err);
+  }
+}
+
+function renderAudio(audio) {
+  const button = $('audio');
+  const dev = audio && audio.defaultPlaybackDevice;
+  const glyph = button.querySelector('.glyph');
+  if (!dev) {
+    setText(glyph, ICONS.volume[0]);
+    button.classList.add('off');
+    button.title = 'Звук: устройство вывода не найдено';
+    return;
+  }
+  const volume = Math.round(dev.volume || 0);
+  const muted = !!dev.isMuted || volume === 0;
+  setText(glyph, muted ? ICONS.mute : ICONS.volume[volume < 34 ? 1 : volume < 67 ? 2 : 3]);
+  button.classList.toggle('off', muted);
+  button.title = `${dev.name}: ${dev.isMuted ? 'выключен звук' : volume + '%'}\nКлик — панель звука · ПКМ — выключить/включить · колесо — громкость`;
+}
+
+function renderKeyboard(keyboard) {
+  const button = $('language');
+  let raw = String((keyboard && keyboard.layout) || '').replace(/\0/g, '').trim();
+  if (!raw) {
+    setText(button, '\u2014');
+    button.title = 'Раскладка клавиатуры недоступна';
+    return;
+  }
+  const code = raw.split(/[-_]/)[0].toUpperCase();
+  setText(button, code);
+  button.title = `Раскладка: ${raw}\nКлик — переключить язык`;
+}
+
+const HIDDEN_TRAY_EXES = new Set(['explorer.exe', 'zebar.exe', 'thide.exe', 'flow.launcher.exe', 'flowlauncher.exe']);
+// Windows notification-area icons for volume and battery duplicate the bar's
+// own white status indicators. Their shell GUIDs are stable; the tooltip
+// checks below are a fallback for other Windows builds and localisations.
+const HIDDEN_SYSTEM_TRAY_IDS = new Set([
+  '7820ae73-23e3-4229-82c1-e41cb67d5b9c', // volume / speakers
+  '7820ae75-23e3-4229-82c1-e41cb67d5b9c', // battery status
+]);
+const HIDDEN_SYSTEM_TRAY_TOOLTIPS = [
+  /^(?:динамики|наушники|колонки|speakers?|headphones?|headset|volume)(?:\s*[:(]|\s*$)/i,
+  /^(?:состояние батареи|батарея|battery(?:\s+status)?)(?:\s*[:(]|\s*$)/i,
+];
+
+function allTrayIcons(tray) {
+  return (tray && Array.isArray(tray.icons)) ? tray.icons : [];
+}
+
+function visibleTrayIcons(tray) {
+  return allTrayIcons(tray).filter(icon => {
+    const exe = String(icon.exe || '').split(/[\\/]/).pop().toLowerCase();
+    if (HIDDEN_TRAY_EXES.has(exe)) return false;
+    if (HIDDEN_SYSTEM_TRAY_IDS.has(String(icon.id || '').toLowerCase())) return false;
+    const tooltip = String(icon.tooltip || '').trim();
+    if (/^(?:zebar(?:\s+v?[\d.]+)?|taskbar hide|flow launcher)$/i.test(tooltip)) return false;
+    if (HIDDEN_SYSTEM_TRAY_TOOLTIPS.some(pattern => pattern.test(tooltip))) return false;
+    // Other system duplicates for Bluetooth devices, network and audio are hidden too.
+    return !/(bluetooth|headphone|headset|volume|wi-?fi|network|сеть|громкость)/i.test(tooltip);
+  });
+}
+
+function renderTray(tray) {
+  const box = $('tray');
+  const icons = visibleTrayIcons(tray);
+  const existing = new Map();
+  for (const el of box.children) existing.set(el.dataset.id, el);
+  let previous = null;
+  for (const icon of icons) {
+    const id = String(icon.id);
+    let button = existing.get(id);
+    if (button) {
+      existing.delete(id);
+    } else {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tray-icon';
+      button.dataset.id = id;
+      const img = document.createElement('img');
+      img.className = 'icon';
+      img.alt = '';
+      img.draggable = false;
+      button.append(img);
+    }
+    const img = button.querySelector('img');
+    if (img.src !== icon.iconUrl) img.src = icon.iconUrl;
+    button.title = icon.tooltip || icon.exe || 'Фоновое приложение';
+    button.onclick = event => { event.preventDefault(); tray.onLeftClick(icon.id); };
+    button.oncontextmenu = event => { event.preventDefault(); tray.onRightClick(icon.id); };
+    button.onauxclick = event => {
+      if (event.button === 1) { event.preventDefault(); tray.onMiddleClick(icon.id); }
+    };
+    const wanted = previous ? previous.nextSibling : box.firstChild;
+    if (wanted !== button) box.insertBefore(button, wanted);
+    previous = button;
+  }
+  for (const idle of existing.values()) idle.remove();
+}
+
+// Windows can start Zebar during login before the taskbar finishes announcing
+// its existing tray icons. systray_util's first enumeration then returns an
+// empty list until the provider is restarted. Re-subscribe while the tray is
+// empty: it broadcasts TaskbarCreated again and apps re-add their icons.
+let trayRecoveryAttempts = 0;
+let trayRecoveryBusy = false;
+let trayLastAttempt = 0;
+let trayEmptySince = 0;
+
+providers.onOutput(map => {
+  renderAudio(map.audio);
+  renderKeyboard(map.keyboard);
+  renderTray(map.systray);
+  if (allTrayIcons(map.systray).length) {
+    trayEmptySince = 0;
+    trayRecoveryAttempts = 0;
+  } else if (!trayEmptySince) {
+    trayEmptySince = Date.now();
+  }
+});
+providers.onError(errors => {
+  console.error('Topbar provider error:', errors);
+});
+
+setInterval(async () => {
+  if (trayRecoveryBusy) return;
+  if (allTrayIcons(providers.outputMap.systray).length) {
+    trayEmptySince = 0;
+    trayRecoveryAttempts = 0;
+    return;
+  }
+  if (!trayEmptySince) trayEmptySince = Date.now();
+  if (Date.now() - trayEmptySince < 5000) return;
+  const delay = trayRecoveryAttempts < 12 ? 4000 : trayRecoveryAttempts < 20 ? 15000 : 60000;
+  if (Date.now() - trayLastAttempt < delay) return;
+  trayRecoveryBusy = true;
+  trayLastAttempt = Date.now();
+  trayRecoveryAttempts += 1;
+  try {
+    await providers.raw.systray.restart();
+  } catch (err) {
+    console.error('Could not refresh native systray provider:', err);
+  } finally {
+    trayRecoveryBusy = false;
+  }
+}, 2000);
+
+$('audio').onclick = () => openPanel('audio-panel');
+$('audio').oncontextmenu = event => {
+  event.preventDefault();
+  const audio = providers.outputMap.audio;
+  const dev = audio && audio.defaultPlaybackDevice;
+  if (dev) audio.setMute(!dev.isMuted);
+};
+$('audio').onwheel = event => {
+  event.preventDefault();
+  const audio = providers.outputMap.audio;
+  const dev = audio && audio.defaultPlaybackDevice;
+  if (!dev) return;
+  const volume = Math.max(0, Math.min(100, Math.round(dev.volume) + (event.deltaY < 0 ? 5 : -5)));
+  audio.setVolume(volume);
+};
+
+$('language').onclick = () => action('-Action', 'switch-language');
+
+$('power').querySelector('.glyph').textContent = ICONS.power;
+$('power').title = 'Питание: блокировка, сон, выход, перезагрузка, выключение';
+$('power').onclick = () => openPanel('power-panel');
+
+// ----- Clock -----------------------------------------------------------------
+const clock = zebar.createProvider({ type: 'date', formatting: 'HH:mm  dd.MM', locale: 'ru' });
+clock.onOutput(output => setText($('clock'), output.formatted));
+
+// ----- Battery ----------------------------------------------------------------
+// The native Zebar battery provider can emit an error (or stop emitting) after
+// returning from sleep. It has no automatic re-subscription, so an error used
+// to hide the indicator until the whole bar was restarted. Keep the last good
+// reading on screen while the native provider is restarted with backoff, and
+// use the Windows battery API through Bar-Backend.ps1 as a temporary fallback.
+const BATTERY_REFRESH_MS = 30000;
+const BATTERY_STALE_MS = 75000;
+const BATTERY_FALLBACK_INTERVAL_MS = 30000;
+const batteryProvider = zebar.createProvider({ type: 'battery', refreshInterval: BATTERY_REFRESH_MS });
+let batteryLastValidAt = Date.now();
+let batteryErrorAt = 0;
+let batteryLastRestartAt = 0;
+let batteryRecoveryFailures = 0;
+let batteryRestartInFlight = false;
+let batteryFallbackInFlight = false;
+let batteryNextFallbackAt = 0;
+
+function nativeBatteryCurrent(now = Date.now()) {
+  return batteryLastValidAt > 0 &&
+    now - batteryLastValidAt < BATTERY_STALE_MS &&
+    batteryErrorAt <= batteryLastValidAt;
+}
+
+async function refreshBatteryFallback() {
+  if (batteryFallbackInFlight) return;
+  batteryFallbackInFlight = true;
+  try {
+    const info = await backend('-Action', 'battery-status');
+    if (!info || !info.ok) {
+      batteryNextFallbackAt = Date.now() + 10000;
+      return;
+    }
+    // Native provider may have recovered while Windows PowerShell was starting.
+    if (nativeBatteryCurrent()) return;
+    if (renderBattery(info)) {
+      batteryNextFallbackAt = Date.now() + BATTERY_FALLBACK_INTERVAL_MS;
+    } else {
+      batteryNextFallbackAt = Date.now() + 10000;
+    }
+  } catch (err) {
+    batteryNextFallbackAt = Date.now() + 10000;
+    console.error('Battery fallback failed:', err);
+  } finally {
+    batteryFallbackInFlight = false;
+  }
+}
+
+async function recoverBatteryProvider() {
+  if (batteryRestartInFlight) return;
+  const now = Date.now();
+  const cooldown = batteryRecoveryFailures === 0
+    ? 1000
+    : Math.min(60000, 5000 * Math.pow(2, batteryRecoveryFailures - 1));
+  const since = now - Math.max(batteryLastRestartAt, batteryErrorAt, batteryLastValidAt);
+  if (since < cooldown) return;
+  batteryRestartInFlight = true;
+  batteryLastRestartAt = now;
+  try {
+    await batteryProvider.restart();
+    batteryRecoveryFailures += 1;
+  } catch (err) {
+    batteryRecoveryFailures += 1;
+    console.error('Could not restart native battery provider:', err);
+  } finally {
+    batteryRestartInFlight = false;
+  }
+}
+
+setInterval(() => {
+  const now = Date.now();
+  if (nativeBatteryCurrent(now)) return;
+  if (!batteryFallbackInFlight && now >= batteryNextFallbackAt) refreshBatteryFallback();
+  recoverBatteryProvider();
+}, 5000);
+
+function formatBatteryTime(milliseconds) {
+  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return '';
+  const minutes = Math.round(milliseconds / 60000);
+  if (minutes < 1) return '<1 мин';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours} ч ${rest} мин` : `${rest} мин`;
+}
+
+function renderBattery(output) {
+  const el = $('battery');
+  const raw = output && output.chargePercent;
+  const charge = raw === null || raw === undefined || raw === '' ? NaN : Number(raw);
+  if (!Number.isFinite(charge)) {
+    el.hidden = true;
+    return false;
+  }
+  const percent = Math.max(0, Math.min(100, charge));
+  const rounded = Math.round(percent);
+  const state = String((output && output.state) || '').toLowerCase();
+  const charging = !!output.isCharging || state === 'charging';
+  const full = state === 'full';
+  const index = Math.min(9, Math.floor(percent / 10));
+  $('batteryGlyph').textContent = full
+    ? ICONS.batteryFull
+    : (charging ? ICONS.batteryCharging[index] : ICONS.battery[index]);
+  $('batteryLabel').textContent = `${rounded}%`;
+  el.hidden = false;
+  el.classList.toggle('charging', charging);
+  el.classList.toggle('low', percent <= 15 && !charging);
+
+  const lines = [`Батарея: ${rounded}%`];
+  if (charging) lines.push('Заряжается');
+  else if (full) lines.push('Заряжена');
+  else if (state === 'discharging') lines.push('От батареи');
+  const health = Number(output.healthPercent);
+  if (Number.isFinite(health) && health > 0) lines.push(`Здоровье: ${Math.round(health)}%`);
+  if (charging) {
+    const untilFull = formatBatteryTime(Number(output.timeTillFull));
+    if (untilFull) lines.push(`До полного заряда: ${untilFull}`);
+  } else if (state === 'discharging') {
+    const remaining = formatBatteryTime(Number(output.timeTillEmpty));
+    if (remaining) lines.push(`Осталось: ${remaining}`);
+  }
+  const watts = Math.abs(Number(output.powerConsumption));
+  if (Number.isFinite(watts) && watts > 0.05) lines.push(`Мощность: ${watts.toFixed(1)} Вт`);
+  el.title = lines.join('\n');
+  return true;
+}
+
+batteryProvider.onOutput(output => {
+  if (renderBattery(output)) {
+    batteryLastValidAt = Date.now();
+    batteryErrorAt = 0;
+    batteryRecoveryFailures = 0;
+  } else {
+    batteryErrorAt = Date.now();
+  }
+});
+
+batteryProvider.onError(err => {
+  batteryErrorAt = Date.now();
+  batteryNextFallbackAt = 0;
+  $('battery').hidden = true;
+  console.error('Native battery provider error:', err);
+});

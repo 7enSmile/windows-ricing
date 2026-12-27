@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wi-Fi</title>
+  <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+  <div id="panel" role="dialog" aria-label="Wi-Fi" style="--arrow-right: 72px">
+    <header class="hero">
+      <span class="hero-icon" id="heroMark" aria-hidden="true"></span>
+      <div class="who">
+        <span class="title" id="title">Wi-Fi</span>
+        <span class="meta" id="meta">Проверка…</span>
+      </div>
+      <button class="switch hidden" id="radio" type="button" role="switch" aria-label="Wi-Fi включить или выключить">
+        <span class="knob"></span>
+      </button>
+    </header>
+
+    <div class="message hidden" id="status" role="status"></div>
+
+    <section id="wifiBox">
+      <div class="section-head">
+        <h2>Доступные сети</h2>
+        <span class="count" id="count"></span>
+      </div>
+      <div class="rows" id="networks"></div>
+    </section>
+
+    <form class="password hidden" id="passwordForm" autocomplete="off">
+      <div class="password-title" id="passwordTitle"></div>
+      <div class="password-line">
+        <input id="password" type="password" placeholder="Пароль" autocomplete="off" spellcheck="false">
+        <button type="submit">Подключить</button>
+      </div>
+      <div class="password-hint" id="passwordHint"></div>
+    </form>
+
+    <footer><span>r — обновить</span><span>Esc — закрыть</span></footer>
+  </div>
+  <script type="module" src="./wifi-panel.js"></script>
+</body>
+</html>
