@@ -26,14 +26,48 @@
   "mouse_follows_focus": false,
   "window_container_behaviour": "Create",
   "resize_delta": 100,
-  "float_rule_placement": "Center",
+  "float_rule_placement": "CenterAndResize",
   "toggle_float_placement": "CenterAndResize",
   "ignore_rules": [
     {
       "kind": "Exe",
       "id": "zebar.exe",
       "matching_strategy": "Equals"
-    }
+    },
+    {
+      "kind": "Exe",
+      "id": "steam.exe",
+      "matching_strategy": "Equals"
+    },
+    [
+      {
+        "kind": "Exe",
+        "id": "steamwebhelper.exe",
+        "matching_strategy": "Equals"
+      },
+      {
+        "kind": "Title",
+        "id": "Steam",
+        "matching_strategy": "DoesNotEqual"
+      }
+    ],
+    {
+      "kind": "Exe",
+      "id": "gameoverlayui.exe",
+      "matching_strategy": "Equals"
+    },
+    [
+      {
+        "kind": "Exe",
+        "id": "MobaXterm.exe",
+        "matching_strategy": "Equals"
+      },
+      {
+        "kind": "Class",
+        "id": "TApplication",
+        "matching_strategy": "Equals"
+      }
+    ]
   ],
   "object_name_change_applications": [
     {
@@ -51,6 +85,11 @@
     {
       "kind": "Exe",
       "id": "Taskmgr.exe",
+      "matching_strategy": "Equals"
+    },
+    {
+      "kind": "Exe",
+      "id": "MobaXterm.exe",
       "matching_strategy": "Equals"
     }
   ],
