@@ -1,7 +1,7 @@
 # Show Flow Launcher from whkd's Super+Space binding.
-# Flow is a single-instance WPF app: launching its Squirrel stub again asks the
-# running instance to show its window. Flow may still be initializing at login,
-# so retry until its main window is actually visible.
+# Flow is not kept running in the background: the first invocation starts it,
+# later invocations reuse the hidden process. Flow is a single-instance WPF app:
+# launching its Squirrel stub again asks the running instance to show its window.
 param([switch]$CheckOnly)
 
 $ErrorActionPreference = 'Stop'
@@ -57,18 +57,27 @@ $flowDir = Split-Path -Parent $flow
 try {
     if ([FlowLauncherActivation.WindowProbe]::IsVisible()) { return }
 
-    if (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue)) {
+    $wasRunning = [bool](Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue)
+    if (-not $wasRunning) {
         Start-Process -FilePath $flow -WorkingDirectory $flowDir
-        $deadline = (Get-Date).AddSeconds(12)
+        $spawnDeadline = (Get-Date).AddSeconds(12)
         do {
-            Start-Sleep -Milliseconds 300
-        } while (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline)
-        Start-Sleep -Milliseconds 2500
+            Start-Sleep -Milliseconds 100
+        } while (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $spawnDeadline)
     }
 
-    for ($attempt = 0; $attempt -lt 12 -and -not [FlowLauncherActivation.WindowProbe]::IsVisible(); $attempt++) {
-        Start-Process -FilePath $flow -WorkingDirectory $flowDir
-        Start-Sleep -Milliseconds 700
+    # Poll for the real window instead of sleeping a fixed 2.5 s after spawn.
+    # A hidden already-running instance is nudged immediately; a fresh instance
+    # gets a short grace period to draw its first frame before the stub is sent.
+    $visibleDeadline = (Get-Date).AddSeconds(15)
+    $nextNudge = if ($wasRunning) { Get-Date } else { (Get-Date).AddMilliseconds(1200) }
+    while (-not [FlowLauncherActivation.WindowProbe]::IsVisible() -and (Get-Date) -lt $visibleDeadline) {
+        $now = Get-Date
+        if ($now -ge $nextNudge) {
+            Start-Process -FilePath $flow -WorkingDirectory $flowDir
+            $nextNudge = $now.AddMilliseconds(850)
+        }
+        Start-Sleep -Milliseconds 120
     }
 }
 catch {

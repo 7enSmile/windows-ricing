@@ -151,37 +151,21 @@ function renderTray(tray) {
 // empty: it broadcasts TaskbarCreated again and apps re-add their icons.
 let trayRecoveryAttempts = 0;
 let trayRecoveryBusy = false;
-let trayLastAttempt = 0;
-let trayEmptySince = 0;
+let trayRecoveryTimer = null;
 
-providers.onOutput(map => {
-  renderAudio(map.audio);
-  renderKeyboard(map.keyboard);
-  renderTray(map.systray);
-  if (allTrayIcons(map.systray).length) {
-    trayEmptySince = 0;
-    trayRecoveryAttempts = 0;
-  } else if (!trayEmptySince) {
-    trayEmptySince = Date.now();
-  }
-});
-providers.onError(errors => {
-  console.error('Topbar provider error:', errors);
-});
+function scheduleTrayRecovery(delay) {
+  if (trayRecoveryTimer !== null) clearTimeout(trayRecoveryTimer);
+  trayRecoveryTimer = setTimeout(recoverTray, delay);
+}
 
-setInterval(async () => {
+async function recoverTray() {
+  trayRecoveryTimer = null;
   if (trayRecoveryBusy) return;
   if (allTrayIcons(providers.outputMap.systray).length) {
-    trayEmptySince = 0;
     trayRecoveryAttempts = 0;
     return;
   }
-  if (!trayEmptySince) trayEmptySince = Date.now();
-  if (Date.now() - trayEmptySince < 5000) return;
-  const delay = trayRecoveryAttempts < 12 ? 4000 : trayRecoveryAttempts < 20 ? 15000 : 60000;
-  if (Date.now() - trayLastAttempt < delay) return;
   trayRecoveryBusy = true;
-  trayLastAttempt = Date.now();
   trayRecoveryAttempts += 1;
   try {
     await providers.raw.systray.restart();
@@ -189,8 +173,35 @@ setInterval(async () => {
     console.error('Could not refresh native systray provider:', err);
   } finally {
     trayRecoveryBusy = false;
+    // No periodic wakeup when the tray is healthy: re-arm only if it is still empty.
+    if (!allTrayIcons(providers.outputMap.systray).length) {
+      const delay = trayRecoveryAttempts < 12 ? 4000 : trayRecoveryAttempts < 20 ? 15000 : 60000;
+      scheduleTrayRecovery(delay);
+    }
   }
-}, 2000);
+}
+
+providers.onOutput(map => {
+  renderAudio(map.audio);
+  renderKeyboard(map.keyboard);
+  renderTray(map.systray);
+  if (allTrayIcons(map.systray).length) {
+    trayRecoveryAttempts = 0;
+    if (trayRecoveryTimer !== null) {
+      clearTimeout(trayRecoveryTimer);
+      trayRecoveryTimer = null;
+    }
+  } else if (trayRecoveryTimer === null && !trayRecoveryBusy) {
+    scheduleTrayRecovery(5000);
+  }
+});
+providers.onError(errors => {
+  console.error('Topbar provider error:', errors);
+});
+
+// The first systray emission normally arrives immediately. Arm a single
+// startup check in case the provider stays silent while the tray is empty.
+scheduleTrayRecovery(5000);
 
 $('audio').onclick = () => openPanel('audio-panel');
 $('audio').oncontextmenu = event => {
@@ -215,8 +226,16 @@ $('power').title = 'Питание: блокировка, сон, выход, п
 $('power').onclick = () => openPanel('power-panel');
 
 // ----- Clock -----------------------------------------------------------------
-const clock = zebar.createProvider({ type: 'date', formatting: 'HH:mm  dd.MM', locale: 'ru' });
-clock.onOutput(output => setText($('clock'), output.formatted));
+// Update once at each minute boundary instead of polling a provider every second.
+let clockTimer = null;
+function renderClock() {
+  const now = new Date();
+  const pad = value => String(value).padStart(2, '0');
+  setText($('clock'), `${pad(now.getHours())}:${pad(now.getMinutes())}  ${pad(now.getDate())}.${pad(now.getMonth() + 1)}`);
+  const nextMinute = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes() + 1, 0, 30);
+  clockTimer = setTimeout(renderClock, Math.max(100, nextMinute.getTime() - Date.now()));
+}
+renderClock();
 
 // ----- Battery ----------------------------------------------------------------
 // The native Zebar battery provider can emit an error (or stop emitting) after
@@ -235,11 +254,43 @@ let batteryRecoveryFailures = 0;
 let batteryRestartInFlight = false;
 let batteryFallbackInFlight = false;
 let batteryNextFallbackAt = 0;
+let batteryWatchdogTimer = null;
 
 function nativeBatteryCurrent(now = Date.now()) {
   return batteryLastValidAt > 0 &&
     now - batteryLastValidAt < BATTERY_STALE_MS &&
     batteryErrorAt <= batteryLastValidAt;
+}
+
+function nextBatteryCheckDelay() {
+  const now = Date.now();
+  if (nativeBatteryCurrent(now)) {
+    // Native data arrives every 30 s and re-arms this deadline each time.
+    return Math.max(250, BATTERY_STALE_MS - (now - batteryLastValidAt) + 250);
+  }
+  // Only an unhealthy provider uses the short recovery loop.
+  return 1000;
+}
+
+function scheduleBatteryCheck(delay) {
+  if (batteryWatchdogTimer !== null) clearTimeout(batteryWatchdogTimer);
+  batteryWatchdogTimer = setTimeout(batteryWatchdogTick, Math.max(100, delay));
+}
+
+function rescheduleBatteryCheck() {
+  scheduleBatteryCheck(nextBatteryCheckDelay());
+}
+
+function batteryWatchdogTick() {
+  batteryWatchdogTimer = null;
+  const now = Date.now();
+  if (nativeBatteryCurrent(now)) {
+    scheduleBatteryCheck(nextBatteryCheckDelay());
+    return;
+  }
+  if (!batteryFallbackInFlight && now >= batteryNextFallbackAt) refreshBatteryFallback();
+  recoverBatteryProvider();
+  scheduleBatteryCheck(nextBatteryCheckDelay());
 }
 
 async function refreshBatteryFallback() {
@@ -263,6 +314,7 @@ async function refreshBatteryFallback() {
     console.error('Battery fallback failed:', err);
   } finally {
     batteryFallbackInFlight = false;
+    rescheduleBatteryCheck();
   }
 }
 
@@ -270,7 +322,7 @@ async function recoverBatteryProvider() {
   if (batteryRestartInFlight) return;
   const now = Date.now();
   const cooldown = batteryRecoveryFailures === 0
-    ? 1000
+    ? 0
     : Math.min(60000, 5000 * Math.pow(2, batteryRecoveryFailures - 1));
   const since = now - Math.max(batteryLastRestartAt, batteryErrorAt, batteryLastValidAt);
   if (since < cooldown) return;
@@ -284,15 +336,9 @@ async function recoverBatteryProvider() {
     console.error('Could not restart native battery provider:', err);
   } finally {
     batteryRestartInFlight = false;
+    rescheduleBatteryCheck();
   }
 }
-
-setInterval(() => {
-  const now = Date.now();
-  if (nativeBatteryCurrent(now)) return;
-  if (!batteryFallbackInFlight && now >= batteryNextFallbackAt) refreshBatteryFallback();
-  recoverBatteryProvider();
-}, 5000);
 
 function formatBatteryTime(milliseconds) {
   if (!Number.isFinite(milliseconds) || milliseconds <= 0) return '';
@@ -352,6 +398,7 @@ batteryProvider.onOutput(output => {
   } else {
     batteryErrorAt = Date.now();
   }
+  rescheduleBatteryCheck();
 });
 
 batteryProvider.onError(err => {
@@ -359,4 +406,9 @@ batteryProvider.onError(err => {
   batteryNextFallbackAt = 0;
   $('battery').hidden = true;
   console.error('Native battery provider error:', err);
+  rescheduleBatteryCheck();
 });
+
+// One deadline is armed while healthy. It is pushed forward by every native
+// reading and only turns into a short recovery loop after an error or stall.
+scheduleBatteryCheck(nextBatteryCheckDelay());

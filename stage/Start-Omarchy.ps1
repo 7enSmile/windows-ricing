@@ -35,11 +35,9 @@ try {
 
     Write-StartupLog 'launcher started'
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-    $flow = Join-Path $env:LOCALAPPDATA 'FlowLauncher\Flow.Launcher.exe'
     $zebar = Join-Path $env:ProgramFiles 'glzr.io\Zebar\zebar.exe'
     $komorebic = Join-Path $env:ProgramFiles 'komorebi\bin\komorebic.exe'
     $noMax = Join-Path $configDir 'Komorebi-NoTitlebarMaximize.exe'
-    $workArea = Join-Path $configDir 'Komorebi-WorkAreaGuard.exe'
     $winKey = Join-Path $configDir 'Komorebi-WinKeyGuard.exe'
 
     Add-Type -TypeDefinition @'
@@ -76,17 +74,6 @@ public static class OmarchyShellProbe {
         Write-StartupLog 'titlebar maximize guard already running'
     }
 
-    if (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue)) {
-        if (Test-Path -LiteralPath $flow) {
-            Start-Process -FilePath $flow -WorkingDirectory (Split-Path -Parent $flow) -WindowStyle Hidden
-            Write-StartupLog 'Flow Launcher start requested'
-        } else {
-            Write-StartupLog ('Flow Launcher missing: ' + $flow)
-        }
-    } else {
-        Write-StartupLog 'Flow Launcher already running'
-    }
-
     if (-not (Get-Process -Name komorebi -ErrorAction SilentlyContinue)) {
         if (Test-Path -LiteralPath $komorebic) {
             Start-Process -FilePath $komorebic -ArgumentList 'start --whkd' -WindowStyle Hidden
@@ -96,17 +83,6 @@ public static class OmarchyShellProbe {
         }
     } else {
         Write-StartupLog 'Komorebi already running'
-    }
-
-    if (-not (Get-Process -Name 'Komorebi-WorkAreaGuard' -ErrorAction SilentlyContinue)) {
-        if (Test-Path -LiteralPath $workArea) {
-            Start-Process -FilePath $workArea -WindowStyle Hidden
-            Write-StartupLog 'work-area guard start requested'
-        } else {
-            Write-StartupLog ('work-area guard missing: ' + $workArea)
-        }
-    } else {
-        Write-StartupLog 'work-area guard already running'
     }
 
     if (-not (Get-Process -Name 'Komorebi-WinKeyGuard' -ErrorAction SilentlyContinue)) {
@@ -120,8 +96,9 @@ public static class OmarchyShellProbe {
         Write-StartupLog 'Win-key guard already running'
     }
 
-    # Give Flow Launcher and the shell tray a moment to come up before Zebar
-    # enumerates tray icons. The topbar also has a systray watchdog.
+    # Let Komorebi + whkd and the shell tray settle before Zebar enumerates
+    # tray icons. Flow Launcher is intentionally not started here: it is opened
+    # on demand by Open-FlowLauncher.ps1 (Win + Space).
     Start-Sleep -Milliseconds 3500
     if (-not (Get-Process -Name zebar -ErrorAction SilentlyContinue)) {
         if (Test-Path -LiteralPath $zebar) {
@@ -136,14 +113,12 @@ public static class OmarchyShellProbe {
     }
 
     Start-Sleep -Seconds 5
-    $flowUp = [bool](Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue)
     $komorebiUp = [bool](Get-Process -Name komorebi -ErrorAction SilentlyContinue)
     $whkdUp = [bool](Get-Process -Name whkd -ErrorAction SilentlyContinue)
     $zebarUp = [bool](Get-Process -Name zebar -ErrorAction SilentlyContinue)
     $guardUp = [bool](Get-Process -Name 'Komorebi-NoTitlebarMaximize' -ErrorAction SilentlyContinue)
-    $workAreaUp = [bool](Get-Process -Name 'Komorebi-WorkAreaGuard' -ErrorAction SilentlyContinue)
     $winKeyUp = [bool](Get-Process -Name 'Komorebi-WinKeyGuard' -ErrorAction SilentlyContinue)
-    Write-StartupLog ('status flow=' + $flowUp + ' komorebi=' + $komorebiUp + ' whkd=' + $whkdUp + ' zebar=' + $zebarUp + ' guard=' + $guardUp + ' workarea=' + $workAreaUp + ' winkey=' + $winKeyUp)
+    Write-StartupLog ('status flow=on-demand komorebi=' + $komorebiUp + ' whkd=' + $whkdUp + ' zebar=' + $zebarUp + ' guard=' + $guardUp + ' winkey=' + $winKeyUp)
 } catch {
     Write-StartupLog ('launcher error: ' + $_.Exception.Message)
 } finally {

@@ -31,10 +31,12 @@ $NoMaxSource = Join-Path $Stage 'NoTitlebarMaximize.cs'
 $NoMaxSourceInstalled = Join-Path $ConfigDir 'NoTitlebarMaximize.cs'
 $NoMaxExe = Join-Path $ConfigDir 'Komorebi-NoTitlebarMaximize.exe'
 $NoMaxProcessName = 'Komorebi-NoTitlebarMaximize'
-$WorkAreaSource = Join-Path $Stage 'WorkAreaGuard.cs'
-$WorkAreaSourceInstalled = Join-Path $ConfigDir 'WorkAreaGuard.cs'
-$WorkAreaExe = Join-Path $ConfigDir 'Komorebi-WorkAreaGuard.exe'
-$WorkAreaProcessName = 'Komorebi-WorkAreaGuard'
+# WorkAreaGuard was removed: the Windows taskbar is always hidden and the
+# work-area offsets are static. These names only clean up legacy installs.
+$LegacyWorkAreaSourceInstalled = Join-Path $ConfigDir 'WorkAreaGuard.cs'
+$LegacyWorkAreaExe = Join-Path $ConfigDir 'Komorebi-WorkAreaGuard.exe'
+$LegacyWorkAreaProcessName = 'Komorebi-WorkAreaGuard'
+$LegacyWorkAreaLog = Join-Path $env:TEMP 'komorebi-workarea-guard.log'
 $WinKeySource = Join-Path $Stage 'WinKeyGuard.cs'
 $WinKeySourceInstalled = Join-Path $ConfigDir 'WinKeyGuard.cs'
 $WinKeyExe = Join-Path $ConfigDir 'Komorebi-WinKeyGuard.exe'
@@ -187,7 +189,7 @@ function Stop-DesktopProcesses {
         & $Komorebic stop 2>$null | Out-Null
         Start-Sleep -Milliseconds 700
     }
-    Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Flow.Launcher', $NoMaxProcessName, $WorkAreaProcessName, $WinKeyProcessName, $LauncherHostProcessName -ErrorAction SilentlyContinue |
+    Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Flow.Launcher', $NoMaxProcessName, $LegacyWorkAreaProcessName, $WinKeyProcessName, $LauncherHostProcessName -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 1200
 }
@@ -225,7 +227,6 @@ $required = @(
     $LauncherScriptSource,
     $LauncherHostSource,
     $NoMaxSource,
-    $WorkAreaSource,
     $WinKeySource,
     $FlowThemeSource,
     (Join-Path $PackSource 'bar.html'),
@@ -293,8 +294,16 @@ Write-Host '  резервные копии проверены'
 Write-Step 'Установка конфигурации Komorebi, whkd и вспомогательных скриптов'
 Install-TemplateFile (Join-Path $Stage 'komorebi.json') (Join-Path $HomeDir 'komorebi.json') 'komorebi.json'
 Install-TemplateFile (Join-Path $Stage 'whkdrc') $WhkdConfig 'whkdrc'
-foreach ($name in 'Toggle-Scratchpad.ps1', 'Switch-InputLanguage.ps1', 'Restart-KomorebiHotkeys.ps1', 'Open-FlowLauncher.ps1', 'Bar-Backend.ps1', 'Start-Omarchy.ps1', 'OmarchyLauncher.cs', 'NoTitlebarMaximize.cs', 'WorkAreaGuard.cs', 'WinKeyGuard.cs') {
+foreach ($name in 'Toggle-Scratchpad.ps1', 'Switch-InputLanguage.ps1', 'Restart-KomorebiHotkeys.ps1', 'Open-FlowLauncher.ps1', 'Bar-Backend.ps1', 'Start-Omarchy.ps1', 'OmarchyLauncher.cs', 'NoTitlebarMaximize.cs', 'WinKeyGuard.cs') {
     Install-TemplateFile (Join-Path $Stage $name) (Join-Path $ConfigDir $name)
+}
+# Static offsets make the old polling guard unnecessary; remove its files if
+# they were installed by a previous version of this package.
+foreach ($legacyFile in @($LegacyWorkAreaExe, $LegacyWorkAreaSourceInstalled, $LegacyWorkAreaLog)) {
+    if (Test-Path -LiteralPath $legacyFile -PathType Leaf) {
+        Remove-Item -LiteralPath $legacyFile -Force
+        Write-Host "  удалён устаревший компонент: $legacyFile"
+    }
 }
 # Documentation contains literal placeholder examples; install it verbatim.
 Install-BinaryCopy (Join-Path $Root 'README.md') (Join-Path $ConfigDir 'README.md')
@@ -308,14 +317,6 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $NoMaxExe -PathType Lea
     throw "Не удалось скомпилировать защитник двойного щелчка:`n$compileOutput"
 }
 Write-Host "  собран: $NoMaxExe"
-
-Write-Step 'Сборка сторожа рабочей области для скрытой панели задач'
-if (Test-Path -LiteralPath $WorkAreaExe -PathType Leaf) { Remove-Item -LiteralPath $WorkAreaExe -Force }
-$compileOutput = & $CscExe '/nologo' '/target:winexe' '/optimize+' ('/out:' + $WorkAreaExe) $WorkAreaSourceInstalled 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $WorkAreaExe -PathType Leaf)) {
-    throw "Не удалось скомпилировать сторож рабочей области:`n$compileOutput"
-}
-Write-Host "  собран: $WorkAreaExe"
 
 Write-Step 'Сборка защитника от открытия Пуска одиночным нажатием Win'
 if (Test-Path -LiteralPath $WinKeyExe -PathType Leaf) { Remove-Item -LiteralPath $WinKeyExe -Force }
@@ -436,20 +437,13 @@ if ($NoStart) {
 }
 
 # ----- Launch ----------------------------------------------------------------
-Write-Step 'Запуск Flow Launcher, Komorebi и верхней панели'
+Write-Step 'Запуск Komorebi, верхней панели и фоновых помощников'
 Update-ProcessPath
 Start-Process -FilePath $NoMaxExe -WindowStyle Hidden
-Start-Process -FilePath $FlowExe -WorkingDirectory (Split-Path -Parent $FlowExe) -WindowStyle Hidden
-$deadline = (Get-Date).AddSeconds(20)
-do {
-    Start-Sleep -Milliseconds 300
-} while (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline)
-Start-Sleep -Seconds 4
 
 $komorebiLauncher = Start-Process -FilePath $Komorebic -ArgumentList 'start', '--whkd' -WindowStyle Hidden -PassThru
 if (-not $komorebiLauncher.WaitForExit(20000)) { throw 'komorebic start не завершился за 20 секунд.' }
 if ($komorebiLauncher.ExitCode -ne 0) { throw "komorebic start завершился с кодом $($komorebiLauncher.ExitCode)." }
-Start-Process -FilePath $WorkAreaExe -WindowStyle Hidden
 Start-Process -FilePath $WinKeyExe -WindowStyle Hidden
 Start-Sleep -Seconds 3
 
@@ -457,11 +451,11 @@ Start-Process -FilePath $ZebarExe -ArgumentList @('startup', '--config-dir', ('"
     -WorkingDirectory $ZebarDir -WindowStyle Hidden
 Start-Sleep -Seconds 6
 
-$expected = @('komorebi', 'whkd', 'zebar', 'Flow.Launcher', $NoMaxProcessName, $WorkAreaProcessName, $WinKeyProcessName)
+$expected = @('komorebi', 'whkd', 'zebar', $NoMaxProcessName, $WinKeyProcessName)
 $missingProcesses = @($expected | Where-Object { -not (Get-Process -Name $_ -ErrorAction SilentlyContinue) })
 if ($missingProcesses.Count) {
     throw "После запуска не работают процессы: $($missingProcesses -join ', '). Проверьте журналы и повторите запуск."
 }
 
-Write-Host "`nГотово. Komorebi, whkd, Zebar topbar и Flow Launcher установлены и запущены." -ForegroundColor Green
-Write-Host 'После следующего входа в Windows всё поднимется автоматически.' -ForegroundColor Green
+Write-Host "`nГотово. Komorebi, whkd и Zebar topbar установлены и запущены; Flow Launcher установлен и открывается по Win + Space." -ForegroundColor Green
+Write-Host 'После следующего входа в Windows рабочее окружение поднимется автоматически, а Flow останется выгруженным до первого вызова.' -ForegroundColor Green
