@@ -7,6 +7,7 @@
 // releasing Win. Any real key press during the hold marks the gesture as a
 // shortcut, so normal Win shortcuts are not masked.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -127,12 +128,19 @@ static class WinKeyGuard
     private static bool usedAsModifier;
     private static WinEventDelegate foregroundCallback;
     private static Timer layoutTimer;
+    private static Timer layoutHotkeyTimer;
     private static readonly object layoutLock = new object();
     private static readonly object targetLock = new object();
     private static readonly object switchLock = new object();
     private static StreamWriter layoutOutput;
     private static string lastLayout;
     private static IntPtr lastExternalWindow = IntPtr.Zero;
+    private static readonly HashSet<uint> heldModifiers = new HashSet<uint>();
+    private static bool layoutChordActive;
+    private static bool layoutChordInvalid;
+    private static int layoutChordKind;
+    private static IntPtr chordTargetWindow = IntPtr.Zero;
+    private static IntPtr chordTargetBaseline = IntPtr.Zero;
 
     private static string LogPath
     {
@@ -153,6 +161,135 @@ static class WinKeyGuard
     private static bool IsWinKey(uint vk)
     {
         return vk == VK_LWIN || vk == VK_RWIN;
+    }
+
+    private static int ModifierFamily(uint vk)
+    {
+        if (vk == 0x10 || vk == 0xA0 || vk == 0xA1) return 1; // Shift
+        if (vk == 0x11 || vk == 0xA2 || vk == 0xA3) return 2; // Ctrl
+        if (vk == 0x12 || vk == 0xA4 || vk == 0xA5) return 3; // Alt
+        if (vk == VK_LWIN || vk == VK_RWIN) return 4;
+        return 0;
+    }
+
+    private static IntPtr LayoutHandle(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return IntPtr.Zero;
+        uint processId;
+        uint thread = GetWindowThreadProcessId(hwnd, out processId);
+        return thread != 0 ? GetKeyboardLayout(thread) : IntPtr.Zero;
+    }
+
+    // Windows handles Alt+Shift and Ctrl+Shift as modifier-only hotkeys. When
+    // a Zebar/desktop window owns the foreground, Windows toggles that helper
+    // thread instead of the application the user is actually working in.
+    // Remember a clean modifier-only chord so it can be applied to the last
+    // real application as well. Any non-modifier key or Win/Ctrl+Alt cancels it.
+    private static void TrackLayoutChord(uint vk, bool down)
+    {
+        int family = ModifierFamily(vk);
+        if (family == 0)
+        {
+            if (down && layoutChordActive) layoutChordInvalid = true;
+            return;
+        }
+        if (down)
+        {
+            if (!layoutChordActive)
+            {
+                layoutChordActive = true;
+                layoutChordInvalid = false;
+                layoutChordKind = 0;
+                chordTargetWindow = IntPtr.Zero;
+                chordTargetBaseline = IntPtr.Zero;
+                heldModifiers.Clear();
+            }
+            if (!heldModifiers.Add(vk) || layoutChordInvalid) return;
+            bool shift = false, ctrl = false, alt = false, win = false;
+            foreach (uint held in heldModifiers)
+            {
+                switch (ModifierFamily(held))
+                {
+                    case 1: shift = true; break;
+                    case 2: ctrl = true; break;
+                    case 3: alt = true; break;
+                    case 4: win = true; break;
+                }
+            }
+            if (win || (ctrl && alt))
+            {
+                layoutChordInvalid = true;
+                return;
+            }
+            int kind = (alt && shift && !ctrl) ? 1 : (ctrl && shift && !alt) ? 2 : 0;
+            if (kind != 0 && layoutChordKind == 0)
+            {
+                IntPtr target = ResolveLayoutTarget();
+                IntPtr baseline = LayoutHandle(target);
+                if (target != IntPtr.Zero && baseline != IntPtr.Zero)
+                {
+                    layoutChordKind = kind;
+                    chordTargetWindow = target;
+                    chordTargetBaseline = baseline;
+                    if (DebugMode) Log("layout chord kind=" + kind + " target=" + target.ToInt64());
+                }
+            }
+            return;
+        }
+
+        if (!layoutChordActive) return;
+        if (!heldModifiers.Remove(vk)) return;
+        if (heldModifiers.Count != 0) return;
+        bool fire = !layoutChordInvalid && layoutChordKind != 0 &&
+            chordTargetWindow != IntPtr.Zero && chordTargetBaseline != IntPtr.Zero;
+        layoutChordActive = false;
+        layoutChordInvalid = false;
+        layoutChordKind = 0;
+        if (fire)
+        {
+            Timer timer = layoutHotkeyTimer;
+            if (timer != null)
+            {
+                try { timer.Change(140, Timeout.Infinite); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+        else
+        {
+            chordTargetWindow = IntPtr.Zero;
+            chordTargetBaseline = IntPtr.Zero;
+        }
+    }
+
+    private static void OnLayoutHotkeyTimer(object state)
+    {
+        try
+        {
+            IntPtr target = chordTargetWindow;
+            IntPtr baseline = chordTargetBaseline;
+            // If Windows already changed the target thread, do not toggle it a
+            // second time; just publish the result. Otherwise the hotkey was
+            // consumed by a non-application window and we apply it ourselves.
+            if (target != IntPtr.Zero && baseline != IntPtr.Zero &&
+                ResolveLayoutTarget() == target && LayoutHandle(target) == baseline)
+            {
+                if (DebugMode) Log("layout chord applied to external target");
+                SwitchLayout();
+            }
+            else
+            {
+                PublishLayout(false);
+            }
+        }
+        catch (Exception error)
+        {
+            if (DebugMode) Log("layout hotkey failed: " + error.Message);
+        }
+        finally
+        {
+            chordTargetWindow = IntPtr.Zero;
+            chordTargetBaseline = IntPtr.Zero;
+        }
     }
 
     private static string WindowClass(IntPtr hwnd)
@@ -401,6 +538,7 @@ static class WinKeyGuard
             bool synthetic = data.vkCode == VK_MASK || data.dwExtraInfo.ToUInt64() == ReleaseMarker;
             if (!synthetic)
             {
+                TrackLayoutChord(data.vkCode, down);
                 // Any real key can be part of a layout-switch gesture. Only
                 // query the layout shortly after the latest event; idle means
                 // this timer is not armed at all.
@@ -462,6 +600,7 @@ static class WinKeyGuard
                 return;
             }
             layoutTimer = new Timer(OnLayoutTimer, null, Timeout.Infinite, Timeout.Infinite);
+            layoutHotkeyTimer = new Timer(OnLayoutHotkeyTimer, null, Timeout.Infinite, Timeout.Infinite);
             foregroundCallback = new WinEventDelegate(OnForegroundChanged);
             IntPtr foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
                 IntPtr.Zero, foregroundCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
@@ -497,6 +636,7 @@ static class WinKeyGuard
                 UnhookWindowsHookEx(hook);
                 if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
                 if (layoutTimer != null) layoutTimer.Dispose();
+                if (layoutHotkeyTimer != null) layoutHotkeyTimer.Dispose();
             }
         }
     }
