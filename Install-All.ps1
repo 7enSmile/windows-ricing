@@ -437,9 +437,15 @@ if ($NoStart) {
 }
 
 # ----- Launch ----------------------------------------------------------------
-Write-Step 'Запуск Komorebi, верхней панели и фоновых помощников'
+Write-Step 'Запуск Flow Launcher, Komorebi и верхней панели'
 Update-ProcessPath
 Start-Process -FilePath $NoMaxExe -WindowStyle Hidden
+Start-Process -FilePath $FlowExe -WorkingDirectory (Split-Path -Parent $FlowExe) -WindowStyle Hidden
+$deadline = (Get-Date).AddSeconds(20)
+do {
+    Start-Sleep -Milliseconds 300
+} while (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline)
+Start-Sleep -Seconds 4
 
 $komorebiLauncher = Start-Process -FilePath $Komorebic -ArgumentList 'start', '--whkd' -WindowStyle Hidden -PassThru
 if (-not $komorebiLauncher.WaitForExit(20000)) { throw 'komorebic start не завершился за 20 секунд.' }
@@ -450,11 +456,11 @@ Start-Process -FilePath $ZebarExe -ArgumentList @('startup', '--config-dir', ('"
     -WorkingDirectory $ZebarDir -WindowStyle Hidden
 Start-Sleep -Seconds 6
 
-$expected = @('komorebi', 'whkd', 'zebar', $NoMaxProcessName, $WinKeyProcessName)
+$expected = @('komorebi', 'whkd', 'zebar', 'Flow.Launcher', $NoMaxProcessName, $WinKeyProcessName)
 $missingProcesses = @($expected | Where-Object { -not (Get-Process -Name $_ -ErrorAction SilentlyContinue) })
 if ($missingProcesses.Count) {
     throw "После запуска не работают процессы: $($missingProcesses -join ', '). Проверьте журналы и повторите запуск."
 }
 
-Write-Host "`nГотово. Komorebi, whkd и Zebar topbar установлены и запущены; Flow Launcher установлен и открывается по Win + Space." -ForegroundColor Green
-Write-Host 'После следующего входа в Windows рабочее окружение поднимется автоматически, а Flow останется выгруженным до первого вызова.' -ForegroundColor Green
+Write-Host "`nГотово. Komorebi, whkd, Zebar topbar и Flow Launcher установлены и запущены." -ForegroundColor Green
+Write-Host 'После следующего входа в Windows всё поднимется автоматически; Flow останется прогретым в фоне для мгновенного Win + Space.' -ForegroundColor Green
