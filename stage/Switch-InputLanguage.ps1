@@ -2,6 +2,27 @@
 # Windows normally does this with Win+Space; that chord is used for the launcher.
 $ErrorActionPreference = 'Stop'
 
+# Preferred path: WinKeyGuard owns target selection and performs the switch.
+# This works even when the foreground belongs to the Zebar bar, the desktop or
+# no application window at all: the guard applies it to the last real app.
+try {
+    $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'KomorebiInputLanguage', [System.IO.Pipes.PipeDirection]::InOut)
+    try {
+        $pipe.Connect(300)
+        $writer = [System.IO.StreamWriter]::new($pipe, [System.Text.UTF8Encoding]::new($false), 256, $true)
+        $reader = [System.IO.StreamReader]::new($pipe, [System.Text.UTF8Encoding]::new($false), $false, 256, $true)
+        $writer.AutoFlush = $true
+        $writer.WriteLine('switch')
+        $reply = $reader.ReadLine()
+        if ($reply -and $reply.StartsWith('OK')) { return }
+    }
+    finally {
+        if ($pipe) { $pipe.Dispose() }
+    }
+}
+catch { }
+
+# Fallback when the guard is unavailable (for example during recovery).
 try {
     if (-not ('KomorebiOmarchy.NativeInput' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -50,17 +71,12 @@ namespace KomorebiOmarchy {
     [void][KomorebiOmarchy.NativeInput]::PostMessage($window, 0x0050, $next, [IntPtr]::Zero)
 
     # PostMessage is asynchronous. Wait briefly for the target window to apply
-    # the new HKL, then wake WinKeyGuard's event-driven layout publisher so the
-    # topbar updates immediately without polling.
+    # the new HKL before returning to the fallback caller.
     $wait = [Diagnostics.Stopwatch]::StartNew()
     while ($wait.ElapsedMilliseconds -lt 500) {
         Start-Sleep -Milliseconds 15
         if ([KomorebiOmarchy.NativeInput]::GetKeyboardLayout($thread) -eq $next) { break }
     }
-    try {
-        $signal = [Threading.EventWaitHandle]::OpenExisting('Local\KomorebiInputLanguageChanged')
-        try { [void]$signal.Set() } finally { $signal.Dispose() }
-    } catch { }
 }
 catch {
     Write-Error $_

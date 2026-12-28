@@ -7,7 +7,9 @@
 // releasing Win. Any real key press during the hold marks the gesture as a
 // shortcut, so normal Win shortcuts are not masked.
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -26,7 +28,8 @@ static class WinKeyGuard
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
-    private const string LayoutSignalName = "Local\\KomorebiInputLanguageChanged";
+    private const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
+    private const string LanguagePipeName = "KomorebiInputLanguage";
     private const ulong ReleaseMarker = 0x57494E4B45594755UL; // "WINKEYGU"
     private static readonly bool DebugMode =
         Environment.GetEnvironmentVariable("KOMOREBI_WINKEY_GUARD_DEBUG") == "1";
@@ -34,6 +37,7 @@ static class WinKeyGuard
     private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
     private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct KBDLLHOOKSTRUCT
@@ -100,16 +104,35 @@ static class WinKeyGuard
     [DllImport("user32.dll")]
     private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
 
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder className, int maxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[] layouts);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
     private static HookProc hookCallback;
     private static bool winDown;
     private static bool usedAsModifier;
     private static WinEventDelegate foregroundCallback;
     private static Timer layoutTimer;
-    private static EventWaitHandle layoutSignal;
-    private static RegisteredWaitHandle layoutSignalWait;
     private static readonly object layoutLock = new object();
+    private static readonly object targetLock = new object();
+    private static readonly object switchLock = new object();
     private static StreamWriter layoutOutput;
     private static string lastLayout;
+    private static IntPtr lastExternalWindow = IntPtr.Zero;
 
     private static string LogPath
     {
@@ -132,16 +155,125 @@ static class WinKeyGuard
         return vk == VK_LWIN || vk == VK_RWIN;
     }
 
+    private static string WindowClass(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return "";
+        StringBuilder name = new StringBuilder(128);
+        GetClassName(hwnd, name, name.Capacity);
+        return name.ToString();
+    }
+
+    // The Zebar bar/panels, this guard and the desktop shell are not text
+    // targets. When one of them owns the foreground, language operations must
+    // still apply to the last real application window.
+    private static bool IsExternalTarget(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return false;
+        uint processId;
+        GetWindowThreadProcessId(hwnd, out processId);
+        if (processId == 0) return false;
+        if (processId == (uint)Process.GetCurrentProcess().Id) return false;
+        try
+        {
+            string name = Process.GetProcessById((int)processId).ProcessName;
+            if (string.Equals(name, "zebar", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        catch
+        {
+            return false;
+        }
+        string cls = WindowClass(hwnd);
+        return cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" &&
+            cls != "Shell_SecondaryTrayWnd" && cls != "NotifyIconOverflowWindow" &&
+            cls != "Windows.UI.Core.CoreWindow";
+    }
+
+    private static void RememberForeground(IntPtr hwnd)
+    {
+        if (!IsExternalTarget(hwnd)) return;
+        lock (targetLock) lastExternalWindow = hwnd;
+        if (DebugMode) Log("external foreground hwnd=" + hwnd.ToInt64() + " class=" + WindowClass(hwnd));
+    }
+
+    private static void InitializeLastExternalWindow()
+    {
+        RememberForeground(GetForegroundWindow());
+        if (lastExternalWindow != IntPtr.Zero) return;
+        // Z-order: the first visible non-shell application is the most
+        // recently active external window even if a Zebar window has focus.
+        EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+        {
+            if (!IsExternalTarget(hwnd)) return true;
+            if (GetWindowTextLength(hwnd) == 0) return true;
+            RememberForeground(hwnd);
+            return false;
+        }, IntPtr.Zero);
+    }
+
+    private static IntPtr ResolveLayoutTarget()
+    {
+        IntPtr foreground = GetForegroundWindow();
+        if (IsExternalTarget(foreground))
+        {
+            RememberForeground(foreground);
+            return foreground;
+        }
+        IntPtr remembered;
+        lock (targetLock) remembered = lastExternalWindow;
+        if (remembered != IntPtr.Zero && IsExternalTarget(remembered)) return remembered;
+        lastExternalWindow = IntPtr.Zero;
+        InitializeLastExternalWindow();
+        lock (targetLock) remembered = lastExternalWindow;
+        // Last resort: preserve legacy behaviour if no external window exists.
+        return remembered != IntPtr.Zero ? remembered : foreground;
+    }
+
     private static string ReadCurrentLayout()
     {
         uint processId;
-        IntPtr foreground = GetForegroundWindow();
-        uint thread = foreground != IntPtr.Zero ? GetWindowThreadProcessId(foreground, out processId) : 0;
+        IntPtr target = ResolveLayoutTarget();
+        uint thread = target != IntPtr.Zero ? GetWindowThreadProcessId(target, out processId) : 0;
         uint languageId = (uint)(GetKeyboardLayout(thread).ToInt64() & 0xFFFFL);
         if (languageId == 0) return "";
         StringBuilder name = new StringBuilder(85);
         int length = LCIDToLocaleName(languageId, name, name.Capacity, 0);
         return length > 0 ? name.ToString() : languageId.ToString("X4");
+    }
+
+    // Called by Switch-InputLanguage.ps1 (Win+Shift+I and clicking RU/EN).
+    // PostMessage is asynchronous, so wait for the target thread to apply the
+    // new HKL before publishing the layout.
+    private static string SwitchLayout()
+    {
+        lock (switchLock)
+        {
+            IntPtr target = ResolveLayoutTarget();
+            if (target == IntPtr.Zero) return "ERR no-target";
+            uint processId;
+            uint thread = GetWindowThreadProcessId(target, out processId);
+            IntPtr current = GetKeyboardLayout(thread);
+            int count = GetKeyboardLayoutList(0, null);
+            if (count <= 1)
+            {
+                PublishLayout(false);
+                return "OK " + ReadCurrentLayout();
+            }
+            IntPtr[] layouts = new IntPtr[count];
+            GetKeyboardLayoutList(count, layouts);
+            int index = Array.IndexOf(layouts, current);
+            if (index < 0) index = 0;
+            IntPtr next = layouts[(index + 1) % count];
+            PostMessage(target, WM_INPUTLANGCHANGEREQUEST, next, IntPtr.Zero);
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(800);
+            while (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(15);
+                if (GetKeyboardLayout(thread) == next) break;
+            }
+            PublishLayout(false);
+            if (DebugMode) Log("switch hwnd=" + target.ToInt64() + " -> " + ReadCurrentLayout());
+            return "OK " + ReadCurrentLayout();
+        }
     }
 
     private static void PublishLayout(bool force)
@@ -186,13 +318,52 @@ static class WinKeyGuard
     private static void OnForegroundChanged(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
     {
+        RememberForeground(hwnd);
         // Let the newly activated window finish its layout setup, then read it.
         ScheduleLayoutCheck(80);
     }
 
-    private static void OnLayoutSignal(object state, bool timedOut)
+    // Local request/response endpoint for Switch-InputLanguage.ps1. Keeping
+    // target selection inside this process means clicks on the bar, clicks on
+    // the desktop and Alt+Tab all switch the same last real application.
+    private static void PipeServerLoop()
     {
-        PublishLayout(false);
+        while (true)
+        {
+            try
+            {
+                using (NamedPipeServerStream pipe = new NamedPipeServerStream(
+                    LanguagePipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None))
+                {
+                    pipe.WaitForConnection();
+                    using (StreamReader reader = new StreamReader(pipe, Encoding.UTF8, false, 256, true))
+                    using (StreamWriter writer = new StreamWriter(pipe, new UTF8Encoding(false), 256, true))
+                    {
+                        writer.AutoFlush = true;
+                        string command = reader.ReadLine();
+                        if (command == "switch")
+                        {
+                            writer.WriteLine(SwitchLayout());
+                        }
+                        else if (command == "layout")
+                        {
+                            PublishLayout(true);
+                            writer.WriteLine("OK " + ReadCurrentLayout());
+                        }
+                        else
+                        {
+                            writer.WriteLine("ERR unknown-command");
+                        }
+                    }
+                    pipe.Disconnect();
+                }
+            }
+            catch (Exception error)
+            {
+                if (DebugMode) Log("language pipe error: " + error.Message);
+                Thread.Sleep(100);
+            }
+        }
     }
 
     // Zebar owns our stdin/stdout pipes. "refresh" asks for an immediate
@@ -294,9 +465,7 @@ static class WinKeyGuard
             foregroundCallback = new WinEventDelegate(OnForegroundChanged);
             IntPtr foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
                 IntPtr.Zero, foregroundCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-            layoutSignal = new EventWaitHandle(false, EventResetMode.AutoReset, LayoutSignalName);
-            layoutSignalWait = ThreadPool.RegisterWaitForSingleObject(layoutSignal, OnLayoutSignal, null,
-                Timeout.Infinite, false);
+            InitializeLastExternalWindow();
             try
             {
                 layoutOutput = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
@@ -309,6 +478,9 @@ static class WinKeyGuard
             Thread commandThread = new Thread(ReadCommands);
             commandThread.IsBackground = true;
             commandThread.Start();
+            Thread pipeThread = new Thread(PipeServerLoop);
+            pipeThread.IsBackground = true;
+            pipeThread.Start();
             Log("Win-key Start-menu guard started");
             try
             {
@@ -324,8 +496,6 @@ static class WinKeyGuard
             {
                 UnhookWindowsHookEx(hook);
                 if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
-                if (layoutSignalWait != null) layoutSignalWait.Unregister(null);
-                if (layoutSignal != null) layoutSignal.Dispose();
                 if (layoutTimer != null) layoutTimer.Dispose();
             }
         }
