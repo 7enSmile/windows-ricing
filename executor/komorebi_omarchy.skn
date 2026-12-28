@@ -1,0 +1,33 @@
+; Komorebi Omarchy theme for Executor (modern resizable scale skin).
+; Palette matches the top bar, Flow Launcher theme and terminal look:
+; near-black surfaces, thin neutral border, muted secondary text and a
+; slightly lighter neutral selection. No blue accents.
+[skinvalues]
+skintype=scale
+
+; Input field
+fontsize=17
+fontbold=0
+fontname=JetBrainsMono NF
+textcolor=#F2F2F2
+textbackcolor=#090909
+titletextcolor=#9B9B9B
+inputwindowcolor=#3B3B3B
+bordersizewindow=1
+bordertweaks=0
+minimumwidth=560
+
+; Result list
+windowcolor=#3B3B3B
+bordersizelist=1
+listfocusbgcolor=#202020
+listfocustextcolor=#FFFFFF
+listtextcolor=#F2F2F2
+listtitlecolor=#9B9B9B
+listfontname=JetBrainsMono NF
+listfontsize=14
+listrowheight=38
+showcombo=0
+buttonarrowcolor=#2E2E2E
+buttonoutlinecolor=#2E2E2E
+buttonfillcolor=#090909

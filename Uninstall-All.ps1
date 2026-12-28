@@ -116,7 +116,7 @@ if (Test-Path -LiteralPath $Komorebic -PathType Leaf) {
     try { & $Komorebic stop 2>$null | Out-Null } catch { }
     Start-Sleep -Milliseconds 800
 }
-Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Flow.Launcher', 'Komorebi-NoTitlebarMaximize', 'Komorebi-WorkAreaGuard', 'Komorebi-WinKeyGuard', 'Komorebi-Omarchy-Launcher' -ErrorAction SilentlyContinue |
+Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Executor', 'Flow.Launcher', 'Komorebi-NoTitlebarMaximize', 'Komorebi-WorkAreaGuard', 'Komorebi-WinKeyGuard', 'Komorebi-Omarchy-Launcher' -ErrorAction SilentlyContinue |
     Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 1500
 Write-Host '  процессы остановлены'
@@ -192,7 +192,7 @@ Remove-PathSafe (Join-Path $env:LOCALAPPDATA 'komorebi')
 
 # A process launched from the old startup shortcut can race with the first stop.
 # The shortcut is gone now, so stop any survivor again before MSI uninstall.
-Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Flow.Launcher', 'Komorebi-NoTitlebarMaximize', 'Komorebi-WorkAreaGuard', 'Komorebi-WinKeyGuard', 'Komorebi-Omarchy-Launcher' -ErrorAction SilentlyContinue |
+Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Executor', 'Flow.Launcher', 'Komorebi-NoTitlebarMaximize', 'Komorebi-WorkAreaGuard', 'Komorebi-WinKeyGuard', 'Komorebi-Omarchy-Launcher' -ErrorAction SilentlyContinue |
     Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 1000
 
@@ -203,6 +203,7 @@ if (-not $KeepPackages) {
     $winget = (Get-Command winget.exe -ErrorAction SilentlyContinue).Source
     if (-not $winget) { $winget = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe' }
     $packages = @(
+        @{ Id = 'MartinBresson.Executor'; Name = 'Executor' },
         @{ Id = 'Flow-Launcher.Flow-Launcher'; Name = 'Flow Launcher' },
         @{ Id = 'glzr-io.zebar'; Name = 'Zebar' },
         @{ Id = 'LGUG2Z.whkd'; Name = 'whkd' },

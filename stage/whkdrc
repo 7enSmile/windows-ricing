@@ -6,8 +6,8 @@
 
 .shell pwsh
 
-# ----- Omarchy menu -> Flow Launcher ------------------------------------------
-win + space             : & '{{USER_HOME}}\.config\komorebi-omarchy\Open-FlowLauncher.ps1'
+# ----- Omarchy menu -> Executor (warm instance started with -s at logon) ------
+win + space             : & '{{USER_HOME}}\.config\komorebi-omarchy\Open-Executor.ps1'
 win + k                 : komorebic toggle-shortcuts
 
 # ----- Close / minimize / window state --------------------------------------

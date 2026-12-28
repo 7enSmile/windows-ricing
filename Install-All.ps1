@@ -46,13 +46,13 @@ $BackupRoot = Join-Path $ConfigDir 'backup-before-install'
 $ZebarBackupDir = Join-Path $ConfigDir 'backup-zebar'
 $ZebarBackupFile = Join-Path $ZebarBackupDir 'settings-before-komorebi-topbar.json'
 $ZebarAbsentMarker = Join-Path $ZebarBackupDir 'settings-absent.flag'
-$FlowExe = Join-Path $env:LOCALAPPDATA 'FlowLauncher\Flow.Launcher.exe'
-$FlowSettingsDir = Join-Path $env:APPDATA 'FlowLauncher\Settings'
-$FlowSettings = Join-Path $FlowSettingsDir 'Settings.json'
-$FlowThemesDir = Join-Path $env:APPDATA 'FlowLauncher\Themes'
-$FlowThemeName = 'Komorebi Omarchy'
-$FlowThemeSource = Join-Path $Root 'flow-launcher\Komorebi Omarchy.xaml'
-$FlowThemeDest = Join-Path $FlowThemesDir 'Komorebi Omarchy.xaml'
+$ExecutorExe = Join-Path $env:ProgramFiles 'Executor\Executor.exe'
+$ExecutorDataDir = Join-Path $env:APPDATA 'Executor'
+$ExecutorIni = Join-Path $ExecutorDataDir 'executor.ini'
+$ExecutorSkinDir = Join-Path $ExecutorDataDir 'skins'
+$ExecutorSkinSource = Join-Path $Root 'executor\komorebi_omarchy.skn'
+$ExecutorSkinDest = Join-Path $ExecutorSkinDir 'komorebi_omarchy.skn'
+$ExecutorDefaultIniSource = Join-Path $Root 'executor\executor-default.ini'
 $ZebarExe = Join-Path $env:ProgramFiles 'glzr.io\Zebar\zebar.exe'
 $Komorebic = Join-Path $env:ProgramFiles 'komorebi\bin\komorebic.exe'
 $KomorebiStart = Join-Path $env:ProgramFiles 'komorebi\bin\komorebic-no-console.exe'
@@ -189,7 +189,7 @@ function Stop-DesktopProcesses {
         & $Komorebic stop 2>$null | Out-Null
         Start-Sleep -Milliseconds 700
     }
-    Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Flow.Launcher', $NoMaxProcessName, $LegacyWorkAreaProcessName, $WinKeyProcessName, $LauncherHostProcessName -ErrorAction SilentlyContinue |
+    Get-Process -Name 'komorebi-bar', 'komorebi', 'whkd', 'zebar', 'Executor', 'Flow.Launcher', $NoMaxProcessName, $LegacyWorkAreaProcessName, $WinKeyProcessName, $LauncherHostProcessName -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 1200
 }
@@ -222,13 +222,14 @@ $required = @(
     (Join-Path $Stage 'Toggle-Scratchpad.ps1'),
     (Join-Path $Stage 'Switch-InputLanguage.ps1'),
     (Join-Path $Stage 'Restart-KomorebiHotkeys.ps1'),
-    (Join-Path $Stage 'Open-FlowLauncher.ps1'),
+    (Join-Path $Stage 'Open-Executor.ps1'),
     (Join-Path $Stage 'Bar-Backend.ps1'),
     $LauncherScriptSource,
     $LauncherHostSource,
     $NoMaxSource,
     $WinKeySource,
-    $FlowThemeSource,
+    $ExecutorSkinSource,
+    $ExecutorDefaultIniSource,
     (Join-Path $PackSource 'bar.html'),
     (Join-Path $PackSource 'bar.css'),
     (Join-Path $PackSource 'bar-fonts.css'),
@@ -256,11 +257,11 @@ Write-Step 'Установка пакетов WinGet'
 Install-WingetPackage 'LGUG2Z.komorebi' '0.1.41' $Komorebic
 Install-WingetPackage 'LGUG2Z.whkd' '0.2.10' $WhkdExe
 Install-WingetPackage 'glzr-io.zebar' '3.3.1' $ZebarExe
-Install-WingetPackage 'Flow-Launcher.Flow-Launcher' '2.1.4' $FlowExe
+Install-WingetPackage 'MartinBresson.Executor' '2.5.3' $ExecutorExe
 Update-ProcessPath
 
 # ----- Fonts -----------------------------------------------------------------
-Write-Step 'Установка шрифта JetBrainsMono NF (Nerd Font) для панели и Flow Launcher'
+Write-Step 'Установка шрифта JetBrainsMono NF (Nerd Font) для панели и Executor'
 Install-UserFont $NerdFontRegularSource 'JetBrainsMonoNerdFont-Regular.ttf' 'JetBrainsMono NF Regular (TrueType)'
 Install-UserFont $NerdFontBoldSource 'JetBrainsMonoNerdFont-Bold.ttf' 'JetBrainsMono NF Bold (TrueType)'
 
@@ -294,7 +295,7 @@ Write-Host '  резервные копии проверены'
 Write-Step 'Установка конфигурации Komorebi, whkd и вспомогательных скриптов'
 Install-TemplateFile (Join-Path $Stage 'komorebi.json') (Join-Path $HomeDir 'komorebi.json') 'komorebi.json'
 Install-TemplateFile (Join-Path $Stage 'whkdrc') $WhkdConfig 'whkdrc'
-foreach ($name in 'Toggle-Scratchpad.ps1', 'Switch-InputLanguage.ps1', 'Restart-KomorebiHotkeys.ps1', 'Open-FlowLauncher.ps1', 'Bar-Backend.ps1', 'Start-Omarchy.ps1', 'OmarchyLauncher.cs', 'NoTitlebarMaximize.cs', 'WinKeyGuard.cs') {
+foreach ($name in 'Toggle-Scratchpad.ps1', 'Switch-InputLanguage.ps1', 'Restart-KomorebiHotkeys.ps1', 'Open-Executor.ps1', 'Bar-Backend.ps1', 'Start-Omarchy.ps1', 'OmarchyLauncher.cs', 'NoTitlebarMaximize.cs', 'WinKeyGuard.cs') {
     Install-TemplateFile (Join-Path $Stage $name) (Join-Path $ConfigDir $name)
 }
 # Static offsets make the old polling guard unnecessary; remove its files if
@@ -334,54 +335,70 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $LauncherHostExe -PathT
 }
 Write-Host "  собран: $LauncherHostExe"
 
-# ----- Flow Launcher theme and sound ----------------------------------------
-Write-Step 'Оформление Flow Launcher в стиле виджетов'
-New-Item -ItemType Directory -Force -Path $FlowThemesDir | Out-Null
-$flowSettingsBackup = Join-Path $BackupRoot 'Flow-Settings.json'
-$flowThemeBackup = Join-Path $BackupRoot 'Flow-Themes\Komorebi Omarchy.xaml'
-if (Test-Path -LiteralPath $FlowSettings -PathType Leaf) {
-    if (-not (Test-Path -LiteralPath $flowSettingsBackup)) {
-        $currentFlow = Get-Content -Raw -LiteralPath $FlowSettings | ConvertFrom-Json
-        $alreadyCustom = ($currentFlow.Theme -eq $FlowThemeName -and $currentFlow.UseSound -eq $false)
-        if (-not $alreadyCustom) {
-            New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
-            Copy-Item -LiteralPath $FlowSettings -Destination $flowSettingsBackup -Force
-            Write-Host '  сохранены исходные настройки Flow Launcher'
+# ----- Executor theme, hotkey and settings -----------------------------------
+Write-Step 'Настройка Executor: горячая клавиша и тема Komorebi Omarchy'
+New-Item -ItemType Directory -Force -Path $ExecutorDataDir, $ExecutorSkinDir | Out-Null
+if (-not (Test-Path -LiteralPath $ExecutorIni -PathType Leaf)) {
+    Copy-Item -LiteralPath $ExecutorDefaultIniSource -Destination $ExecutorIni -Force
+    Write-Host '  создан первоначальный executor.ini из шаблона комплекта'
+} else {
+    $executorBackup = Join-Path $BackupRoot 'Executor-executor.ini'
+    if (-not (Test-Path -LiteralPath $executorBackup)) {
+        New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
+        Copy-Item -LiteralPath $ExecutorIni -Destination $executorBackup -Force
+        Write-Host '  сохранена резервная копия прежнего executor.ini'
+    }
+}
+Copy-Item -LiteralPath $ExecutorSkinSource -Destination $ExecutorSkinDest -Force
+
+function Convert-RgbToColorRef([string]$Hex) {
+    $clean = $Hex.TrimStart('#')
+    $r = [Convert]::ToInt32($clean.Substring(0, 2), 16)
+    $g = [Convert]::ToInt32($clean.Substring(2, 2), 16)
+    $b = [Convert]::ToInt32($clean.Substring(4, 2), 16)
+    return [string]($r + ($g -shl 8) + ($b -shl 16))
+}
+
+# Alt+Space is registerable (Win+Space is reserved by Windows); whkd keeps
+# Win+Space and calls Open-Executor.ps1, which wakes this warm silent instance.
+$executorValues = [ordered]@{
+    hotkey = '32'; hotkeyadd = '1'
+    skinname = $ExecutorSkinDest
+    textcolor = Convert-RgbToColorRef '#F2F2F2'
+    textbackcolor = Convert-RgbToColorRef '#090909'
+    windowcolor = Convert-RgbToColorRef '#3B3B3B'
+    inputwindowcolor = Convert-RgbToColorRef '#3B3B3B'
+    outlinecolor = Convert-RgbToColorRef '#3B3B3B'
+    titlecolor = Convert-RgbToColorRef '#9B9B9B'
+    listtitlecolor = Convert-RgbToColorRef '#9B9B9B'
+    fillcolor = Convert-RgbToColorRef '#090909'
+    fontname = 'JetBrainsMono NF'; fontsize = '17'; fontbold = '0'; fontcharset = '0'
+    listfontname = 'JetBrainsMono NF'; listfontsize = '14'; listrowheight = '38'
+    listtitles = '1'; listicons = '1'
+    autostart = '0'
+    width = '620'
+}
+$iniLines = [System.Collections.Generic.List[string]]::new([string[]](Get-Content -LiteralPath $ExecutorIni))
+$inSetup = $false
+$seenKeys = @{}
+for ($i = 0; $i -lt $iniLines.Count; $i++) {
+    $line = $iniLines[$i]
+    if ($line -eq '[Setup]') { $inSetup = $true; continue }
+    if ($inSetup -and $line -match '^\[') { break }
+    if ($inSetup -and $line -match '^([^=]+)=(.*)$') {
+        $key = $Matches[1]
+        if ($executorValues.Contains($key)) {
+            $iniLines[$i] = "$key=$($executorValues[$key])"
+            $seenKeys[$key] = $true
         }
     }
-    $flow = Get-Content -Raw -LiteralPath $FlowSettings | ConvertFrom-Json
-    $flow.Theme = $FlowThemeName
-    $flow.ColorScheme = 'Dark'
-    $flow.BackdropType = 0
-    $flow.UseSound = $false
-    $flow.QueryBoxFont = 'JetBrainsMono NF'
-    $flow.ResultFont = 'JetBrainsMono NF'
-    $flow.ResultSubFont = 'JetBrainsMono NF'
-    $flow.ShowPlaceholder = $true
-    $flow.PlaceholderText = 'Введите текст для поиска'
-    $flow.UseClock = $false
-    $flow.UseDate = $false
-    $flow.HideOnStartup = $true
-    $flow.HideWhenDeactivated = $true
-    $flow.StartFlowLauncherOnSystemStartup = $false
-    $flow.QueryBoxFontSize = 17
-    $flow.ResultItemFontSize = 14
-    $flow.ResultSubItemFontSize = 11
-    $flow.WindowSize = 620
-    $flow.WindowHeightSize = 42
-    $flow | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $FlowSettings -Encoding utf8
-    Write-Host '  тема Komorebi Omarchy, шрифт JetBrainsMono NF, звук открытия выключен'
-} else {
-    Write-Warning 'Flow Launcher ещё ни разу не запускался: Settings.json отсутствует. Тема установлена, но настройки примените после первого запуска, повторив Install-All.ps1.'
 }
-if ((Test-Path -LiteralPath $FlowThemeDest -PathType Leaf) -and
-    ((Get-FileHash -LiteralPath $FlowThemeDest).Hash -ne (Get-FileHash -LiteralPath $FlowThemeSource).Hash) -and
-    -not (Test-Path -LiteralPath $flowThemeBackup)) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $flowThemeBackup) | Out-Null
-    Copy-Item -LiteralPath $FlowThemeDest -Destination $flowThemeBackup -Force
+foreach ($key in $executorValues.Keys) {
+    if (-not $seenKeys.ContainsKey($key)) { $iniLines.Add("$key=$($executorValues[$key])") }
 }
-Copy-Item -LiteralPath $FlowThemeSource -Destination $FlowThemeDest -Force
-Write-Host "  тема установлена: $FlowThemeDest"
+[IO.File]::WriteAllLines($ExecutorIni, $iniLines, [System.Text.UTF8Encoding]::new($true))
+Write-Host "  тема komorebi_omarchy, JetBrainsMono NF, акцент #090909/#202020/#3B3B3B"
+Write-Host "  executor.ini настроен: $ExecutorIni"
 
 # ----- Zebar pack and settings ----------------------------------------------
 Write-Step 'Установка Zebar-пакета верхней панели'
@@ -420,7 +437,7 @@ try {
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::FromMinutes(5)) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
-        -Settings $settings -Description 'Starts Flow Launcher, Komorebi + whkd and Zebar topbar at logon without a console window' -Force | Out-Null
+        -Settings $settings -Description 'Starts Komorebi, whkd, Zebar topbar and warm Executor at logon without a console window' -Force | Out-Null
     $taskRegistered = $true
     Write-Host "  задача Планировщика: $TaskName (триггер — вход текущего пользователя, хост без консоли)"
 } catch {
@@ -437,15 +454,11 @@ if ($NoStart) {
 }
 
 # ----- Launch ----------------------------------------------------------------
-Write-Step 'Запуск Flow Launcher, Komorebi и верхней панели'
+Write-Step 'Запуск Executor, Komorebi и верхней панели'
 Update-ProcessPath
 Start-Process -FilePath $NoMaxExe -WindowStyle Hidden
-Start-Process -FilePath $FlowExe -WorkingDirectory (Split-Path -Parent $FlowExe) -WindowStyle Hidden
-$deadline = (Get-Date).AddSeconds(20)
-do {
-    Start-Sleep -Milliseconds 300
-} while (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline)
-Start-Sleep -Seconds 4
+Start-Process -FilePath $ExecutorExe -ArgumentList '-s' -WorkingDirectory (Split-Path -Parent $ExecutorExe) -WindowStyle Hidden
+Start-Sleep -Seconds 3
 
 $komorebiLauncher = Start-Process -FilePath $Komorebic -ArgumentList 'start', '--whkd' -WindowStyle Hidden -PassThru
 if (-not $komorebiLauncher.WaitForExit(20000)) { throw 'komorebic start не завершился за 20 секунд.' }
@@ -456,11 +469,11 @@ Start-Process -FilePath $ZebarExe -ArgumentList @('startup', '--config-dir', ('"
     -WorkingDirectory $ZebarDir -WindowStyle Hidden
 Start-Sleep -Seconds 6
 
-$expected = @('komorebi', 'whkd', 'zebar', 'Flow.Launcher', $NoMaxProcessName, $WinKeyProcessName)
+$expected = @('komorebi', 'whkd', 'zebar', 'Executor', $NoMaxProcessName, $WinKeyProcessName)
 $missingProcesses = @($expected | Where-Object { -not (Get-Process -Name $_ -ErrorAction SilentlyContinue) })
 if ($missingProcesses.Count) {
     throw "После запуска не работают процессы: $($missingProcesses -join ', '). Проверьте журналы и повторите запуск."
 }
 
-Write-Host "`nГотово. Komorebi, whkd, Zebar topbar и Flow Launcher установлены и запущены." -ForegroundColor Green
-Write-Host 'После следующего входа в Windows всё поднимется автоматически; Flow останется прогретым в фоне для мгновенного Win + Space.' -ForegroundColor Green
+Write-Host "`nГотово. Komorebi, whkd, Zebar topbar и Executor установлены и запущены." -ForegroundColor Green
+Write-Host 'После следующего входа в Windows всё поднимется автоматически; Executor останется прогретым в трее для мгновенного Win + Space.' -ForegroundColor Green
