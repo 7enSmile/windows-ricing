@@ -48,6 +48,19 @@ namespace KomorebiOmarchy {
 
     # WM_INPUTLANGCHANGEREQUEST = 0x0050; wParam is the target HKL, lParam must be 0.
     [void][KomorebiOmarchy.NativeInput]::PostMessage($window, 0x0050, $next, [IntPtr]::Zero)
+
+    # PostMessage is asynchronous. Wait briefly for the target window to apply
+    # the new HKL, then wake WinKeyGuard's event-driven layout publisher so the
+    # topbar updates immediately without polling.
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($wait.ElapsedMilliseconds -lt 500) {
+        Start-Sleep -Milliseconds 15
+        if ([KomorebiOmarchy.NativeInput]::GetKeyboardLayout($thread) -eq $next) { break }
+    }
+    try {
+        $signal = [Threading.EventWaitHandle]::OpenExisting('Local\KomorebiInputLanguageChanged')
+        try { [void]$signal.Set() } finally { $signal.Dispose() }
+    } catch { }
 }
 catch {
     Write-Error $_

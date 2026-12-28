@@ -444,7 +444,6 @@ Start-Process -FilePath $NoMaxExe -WindowStyle Hidden
 $komorebiLauncher = Start-Process -FilePath $Komorebic -ArgumentList 'start', '--whkd' -WindowStyle Hidden -PassThru
 if (-not $komorebiLauncher.WaitForExit(20000)) { throw 'komorebic start не завершился за 20 секунд.' }
 if ($komorebiLauncher.ExitCode -ne 0) { throw "komorebic start завершился с кодом $($komorebiLauncher.ExitCode)." }
-Start-Process -FilePath $WinKeyExe -WindowStyle Hidden
 Start-Sleep -Seconds 3
 
 Start-Process -FilePath $ZebarExe -ArgumentList @('startup', '--config-dir', ('"' + $ZebarDir + '"')) `

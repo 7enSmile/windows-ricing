@@ -38,7 +38,6 @@ try {
     $zebar = Join-Path $env:ProgramFiles 'glzr.io\Zebar\zebar.exe'
     $komorebic = Join-Path $env:ProgramFiles 'komorebi\bin\komorebic.exe'
     $noMax = Join-Path $configDir 'Komorebi-NoTitlebarMaximize.exe'
-    $winKey = Join-Path $configDir 'Komorebi-WinKeyGuard.exe'
 
     Add-Type -TypeDefinition @'
 using System;
@@ -85,20 +84,10 @@ public static class OmarchyShellProbe {
         Write-StartupLog 'Komorebi already running'
     }
 
-    if (-not (Get-Process -Name 'Komorebi-WinKeyGuard' -ErrorAction SilentlyContinue)) {
-        if (Test-Path -LiteralPath $winKey) {
-            Start-Process -FilePath $winKey -WindowStyle Hidden
-            Write-StartupLog 'Win-key guard start requested'
-        } else {
-            Write-StartupLog ('Win-key guard missing: ' + $winKey)
-        }
-    } else {
-        Write-StartupLog 'Win-key guard already running'
-    }
-
     # Let Komorebi + whkd and the shell tray settle before Zebar enumerates
     # tray icons. Flow Launcher is intentionally not started here: it is opened
-    # on demand by Open-FlowLauncher.ps1 (Win + Space).
+    # on demand by Open-FlowLauncher.ps1 (Win + Space). Zebar itself spawns
+    # WinKeyGuard, which supplies both the lone-Win mask and layout events.
     Start-Sleep -Milliseconds 3500
     if (-not (Get-Process -Name zebar -ErrorAction SilentlyContinue)) {
         if (Test-Path -LiteralPath $zebar) {

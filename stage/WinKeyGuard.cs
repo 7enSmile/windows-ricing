@@ -9,6 +9,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 static class WinKeyGuard
@@ -22,11 +23,17 @@ static class WinKeyGuard
     private const uint VK_RWIN = 0x5C;
     private const uint VK_MASK = 0xE8;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+    private const string LayoutSignalName = "Local\\KomorebiInputLanguageChanged";
     private const ulong ReleaseMarker = 0x57494E4B45594755UL; // "WINKEYGU"
     private static readonly bool DebugMode =
         Environment.GetEnvironmentVariable("KOMOREBI_WINKEY_GUARD_DEBUG") == "1";
 
     private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+    private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+        int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct KBDLLHOOKSTRUCT
@@ -74,9 +81,35 @@ static class WinKeyGuard
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int LCIDToLocaleName(uint locale, StringBuilder name, int nameCount, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmod,
+        WinEventDelegate proc, uint idProcess, uint idThread, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
     private static HookProc hookCallback;
     private static bool winDown;
     private static bool usedAsModifier;
+    private static WinEventDelegate foregroundCallback;
+    private static Timer layoutTimer;
+    private static EventWaitHandle layoutSignal;
+    private static RegisteredWaitHandle layoutSignalWait;
+    private static readonly object layoutLock = new object();
+    private static StreamWriter layoutOutput;
+    private static string lastLayout;
 
     private static string LogPath
     {
@@ -99,6 +132,92 @@ static class WinKeyGuard
         return vk == VK_LWIN || vk == VK_RWIN;
     }
 
+    private static string ReadCurrentLayout()
+    {
+        uint processId;
+        IntPtr foreground = GetForegroundWindow();
+        uint thread = foreground != IntPtr.Zero ? GetWindowThreadProcessId(foreground, out processId) : 0;
+        uint languageId = (uint)(GetKeyboardLayout(thread).ToInt64() & 0xFFFFL);
+        if (languageId == 0) return "";
+        StringBuilder name = new StringBuilder(85);
+        int length = LCIDToLocaleName(languageId, name, name.Capacity, 0);
+        return length > 0 ? name.ToString() : languageId.ToString("X4");
+    }
+
+    private static void PublishLayout(bool force)
+    {
+        try
+        {
+            string layout = ReadCurrentLayout();
+            if (layout.Length == 0) return;
+            lock (layoutLock)
+            {
+                if (!force && string.Equals(layout, lastLayout, StringComparison.OrdinalIgnoreCase)) return;
+                lastLayout = layout;
+                if (layoutOutput != null)
+                {
+                    layoutOutput.Write("LAYOUT " + layout + "\n");
+                    layoutOutput.Flush();
+                }
+            }
+            if (DebugMode) Log("layout " + layout);
+        }
+        catch (Exception error)
+        {
+            if (DebugMode) Log("layout check failed: " + error.Message);
+        }
+    }
+
+    // The timer is one-shot. It is armed only in response to real input or a
+    // foreground-window event and is never a periodic poll.
+    private static void ScheduleLayoutCheck(int delayMs)
+    {
+        Timer timer = layoutTimer;
+        if (timer == null) return;
+        try { timer.Change(delayMs, Timeout.Infinite); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private static void OnLayoutTimer(object state)
+    {
+        PublishLayout(false);
+    }
+
+    private static void OnForegroundChanged(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+        int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    {
+        // Let the newly activated window finish its layout setup, then read it.
+        ScheduleLayoutCheck(80);
+    }
+
+    private static void OnLayoutSignal(object state, bool timedOut)
+    {
+        PublishLayout(false);
+    }
+
+    // Zebar owns our stdin/stdout pipes. "refresh" asks for an immediate
+    // snapshot; EOF means Zebar exited, so this process must not stay orphaned.
+    private static void ReadCommands()
+    {
+        try
+        {
+            string line;
+            while ((line = Console.In.ReadLine()) != null)
+            {
+                string command = line.Trim();
+                if (command == "refresh" || command == "layout")
+                {
+                    PublishLayout(true);
+                }
+            }
+        }
+        catch
+        {
+        }
+        Thread.Sleep(20);
+        Environment.Exit(0);
+    }
+
     private static IntPtr OnKeyboard(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode >= 0)
@@ -108,6 +227,14 @@ static class WinKeyGuard
             bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
             bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
             bool isWin = IsWinKey(data.vkCode);
+            bool synthetic = data.vkCode == VK_MASK || data.dwExtraInfo.ToUInt64() == ReleaseMarker;
+            if (!synthetic)
+            {
+                // Any real key can be part of a layout-switch gesture. Only
+                // query the layout shortly after the latest event; idle means
+                // this timer is not armed at all.
+                ScheduleLayoutCheck(70);
+            }
 
             if (down && isWin)
             {
@@ -163,9 +290,29 @@ static class WinKeyGuard
                 Log("keyboard hook failed: " + Marshal.GetLastWin32Error());
                 return;
             }
+            layoutTimer = new Timer(OnLayoutTimer, null, Timeout.Infinite, Timeout.Infinite);
+            foregroundCallback = new WinEventDelegate(OnForegroundChanged);
+            IntPtr foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                IntPtr.Zero, foregroundCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            layoutSignal = new EventWaitHandle(false, EventResetMode.AutoReset, LayoutSignalName);
+            layoutSignalWait = ThreadPool.RegisterWaitForSingleObject(layoutSignal, OnLayoutSignal, null,
+                Timeout.Infinite, false);
+            try
+            {
+                layoutOutput = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+                layoutOutput.AutoFlush = true;
+            }
+            catch
+            {
+                layoutOutput = null;
+            }
+            Thread commandThread = new Thread(ReadCommands);
+            commandThread.IsBackground = true;
+            commandThread.Start();
             Log("Win-key Start-menu guard started");
             try
             {
+                ScheduleLayoutCheck(250);
                 MSG message;
                 while (GetMessage(out message, IntPtr.Zero, 0, 0) > 0)
                 {
@@ -176,6 +323,10 @@ static class WinKeyGuard
             finally
             {
                 UnhookWindowsHookEx(hook);
+                if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
+                if (layoutSignalWait != null) layoutSignalWait.Unregister(null);
+                if (layoutSignal != null) layoutSignal.Dispose();
+                if (layoutTimer != null) layoutTimer.Dispose();
             }
         }
     }

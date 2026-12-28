@@ -1,6 +1,7 @@
 import * as zebar from './zebar.mjs';
 
 const BACKEND = '{{USER_HOME_ESCAPED}}\\.config\\komorebi-omarchy\\Bar-Backend.ps1';
+const WINKEY_GUARD = '{{USER_HOME_ESCAPED}}\\.config\\komorebi-omarchy\\Komorebi-WinKeyGuard.exe';
 const POWERSHELL = 'powershell.exe';
 const $ = id => document.getElementById(id);
 
@@ -36,7 +37,6 @@ async function action(...args) {
 // ----- Native providers ------------------------------------------------------
 const providers = zebar.createProviderGroup({
   audio: { type: 'audio' },
-  keyboard: { type: 'keyboard', refreshInterval: 1000 },
   systray: { type: 'systray' },
 });
 
@@ -77,6 +77,89 @@ function renderKeyboard(keyboard) {
   setText(button, code);
   button.title = `Раскладка: ${raw}\nКлик — переключить язык`;
 }
+
+// ----- Input language (event-driven) ----------------------------------------
+// The native keyboard provider polls once per second. WinKeyGuard already owns
+// a low-level keyboard hook, so it is spawned here as one process that serves
+// both purposes: suppressing a lone Win tap and publishing the foreground
+// layout on stdout only when input, focus or our switch script changes it.
+let languageWatcher = null;
+let languageFallback = null;
+let languageRestartTimer = null;
+let languageWatcherFailures = 0;
+let languageBuffer = '';
+
+function stopLanguageFallback() {
+  const fallback = languageFallback;
+  languageFallback = null;
+  if (fallback) {
+    try { Promise.resolve(fallback.stop()).catch(() => { }); } catch (err) { }
+  }
+}
+
+function startLanguageFallback() {
+  if (languageFallback) return;
+  languageFallback = zebar.createProvider({ type: 'keyboard', refreshInterval: 1000 });
+  languageFallback.onOutput(output => renderKeyboard(output));
+  languageFallback.onError(() => { });
+}
+
+function scheduleLanguageWatcherRestart() {
+  if (languageRestartTimer !== null) return;
+  const delays = [500, 1000, 5000, 15000, 60000];
+  const delay = delays[Math.min(languageWatcherFailures, delays.length - 1)];
+  languageRestartTimer = setTimeout(() => {
+    languageRestartTimer = null;
+    startLanguageWatcher();
+  }, delay);
+}
+
+async function startLanguageWatcher() {
+  if (languageWatcher) return;
+  let child = null;
+  try {
+    child = await zebar.shellSpawn(WINKEY_GUARD, []);
+    languageWatcher = child;
+    languageBuffer = '';
+    child.onStdout(chunk => {
+      languageBuffer += String(chunk);
+      let newline;
+      while ((newline = languageBuffer.indexOf('\n')) >= 0) {
+        const line = languageBuffer.slice(0, newline).trim();
+        languageBuffer = languageBuffer.slice(newline + 1);
+        if (!line.startsWith('LAYOUT ')) continue;
+        const layout = line.slice(7).trim();
+        if (!layout) continue;
+        languageWatcherFailures = 0;
+        stopLanguageFallback();
+        renderKeyboard({ layout });
+      }
+      if (languageBuffer.length > 4096) languageBuffer = '';
+    });
+    child.onStderr(text => console.error('WinKeyGuard:', String(text).trim()));
+    child.onExit(() => {
+      if (languageWatcher !== child) return;
+      languageWatcher = null;
+      languageWatcherFailures += 1;
+      if (languageWatcherFailures >= 3) startLanguageFallback();
+      scheduleLanguageWatcherRestart();
+    });
+    // Handshake: stdout may already be buffered before the listener above is
+    // registered. WinKeyGuard answers with an immediate LAYOUT snapshot.
+    try {
+      const pending = child.write('refresh\n');
+      if (pending && typeof pending.catch === 'function') pending.catch(() => { });
+    } catch (err) { }
+  } catch (err) {
+    if (languageWatcher === child) languageWatcher = null;
+    languageWatcherFailures += 1;
+    console.error('Could not start WinKeyGuard event stream:', err);
+    if (languageWatcherFailures >= 3) startLanguageFallback();
+    scheduleLanguageWatcherRestart();
+  }
+}
+
+startLanguageWatcher();
 
 const HIDDEN_TRAY_EXES = new Set(['explorer.exe', 'zebar.exe', 'thide.exe', 'flow.launcher.exe', 'flowlauncher.exe']);
 // Windows notification-area icons for volume and battery duplicate the bar's
@@ -183,7 +266,6 @@ async function recoverTray() {
 
 providers.onOutput(map => {
   renderAudio(map.audio);
-  renderKeyboard(map.keyboard);
   renderTray(map.systray);
   if (allTrayIcons(map.systray).length) {
     trayRecoveryAttempts = 0;
