@@ -30,6 +30,7 @@ static class WinKeyGuard
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     private const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
+    private const int SW_RESTORE = 9;
     private const string LanguagePipeName = "KomorebiInputLanguage";
     private const ulong ReleaseMarker = 0x57494E4B45594755UL; // "WINKEYGU"
     private static readonly bool DebugMode =
@@ -122,6 +123,24 @@ static class WinKeyGuard
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool altTab);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     private static HookProc hookCallback;
     private static bool winDown;
@@ -413,6 +432,129 @@ static class WinKeyGuard
         }
     }
 
+    // Topbar clicks used to start Windows PowerShell (500-800 ms) just to send
+    // one tiny Komorebi/Win32 request. Zebar instead runs this executable in a
+    // short-lived argument mode; the resident guard keeps owning only the pipe
+    // and hooks. No extra process remains after the command finishes.
+    private static int RunKomorebic(params string[] arguments)
+    {
+        string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            @"komorebi\bin\komorebic.exe");
+        if (!File.Exists(exe)) return 3;
+        try
+        {
+            ProcessStartInfo start = new ProcessStartInfo(exe);
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+            start.WindowStyle = ProcessWindowStyle.Hidden;
+            StringBuilder commandLine = new StringBuilder();
+            foreach (string argument in arguments)
+            {
+                if (commandLine.Length > 0) commandLine.Append(' ');
+                commandLine.Append(argument);
+            }
+            start.Arguments = commandLine.ToString();
+            using (Process child = Process.Start(start))
+            {
+                if (child == null) return 4;
+                if (!child.WaitForExit(2500))
+                {
+                    try { child.Kill(); } catch { }
+                    return 5;
+                }
+                return child.ExitCode;
+            }
+        }
+        catch (Exception error)
+        {
+            if (DebugMode) Log("komorebic one-shot failed: " + error.Message);
+            return 6;
+        }
+    }
+
+    private static int FocusWorkspace(int workspaceIndex)
+    {
+        if (workspaceIndex < 0) return 2;
+        return RunKomorebic("focus-workspace", workspaceIndex.ToString());
+    }
+
+    private static int FocusWindow(long hwndValue, int workspaceIndex)
+    {
+        IntPtr target = new IntPtr(hwndValue);
+        if (target == IntPtr.Zero || !IsWindow(target) || workspaceIndex < 0) return 2;
+        int switched = RunKomorebic("focus-workspace", workspaceIndex.ToString());
+        if (switched != 0) return switched;
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(600);
+        while (true)
+        {
+            if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+            SwitchToThisWindow(target, true);
+            BringWindowToTop(target);
+            SetForegroundWindow(target);
+            if (GetForegroundWindow() == target) return 0;
+            if (DateTime.UtcNow >= deadline) break;
+            Thread.Sleep(12);
+        }
+        return 7;
+    }
+
+    private static int RelayGuardCommand(string command, string okPrefix)
+    {
+        try
+        {
+            using (NamedPipeClientStream pipe = new NamedPipeClientStream(".", LanguagePipeName,
+                PipeDirection.InOut, PipeOptions.None))
+            {
+                pipe.Connect(500);
+                using (StreamReader reader = new StreamReader(pipe, Encoding.UTF8, false, 256, true))
+                using (StreamWriter writer = new StreamWriter(pipe, new UTF8Encoding(false), 256, true))
+                {
+                    writer.AutoFlush = true;
+                    writer.WriteLine(command);
+                    string reply = reader.ReadLine() ?? "";
+                    if (DebugMode) Log("relay " + command + " -> " + reply);
+                    return reply.StartsWith(okPrefix, StringComparison.Ordinal) ? 0 : 8;
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            if (DebugMode) Log("guard relay failed: " + error.Message);
+            return 9;
+        }
+    }
+
+    private static int RunOneShot(string[] args)
+    {
+        try
+        {
+            if (args.Length == 2 && args[0] == "focus-workspace")
+            {
+                int workspaceIndex;
+                if (!int.TryParse(args[1], out workspaceIndex)) return 2;
+                return FocusWorkspace(workspaceIndex);
+            }
+            if (args.Length == 3 && args[0] == "focus-window")
+            {
+                long hwnd;
+                int workspaceIndex;
+                if (!long.TryParse(args[1], out hwnd) ||
+                    !int.TryParse(args[2], out workspaceIndex)) return 2;
+                return FocusWindow(hwnd, workspaceIndex);
+            }
+            if (args.Length == 1 && args[0] == "switch-language")
+            {
+                return RelayGuardCommand("switch", "OK");
+            }
+            return 2;
+        }
+        catch (Exception error)
+        {
+            if (DebugMode) Log("one-shot failed: " + error.Message);
+            return 1;
+        }
+    }
+
     private static void PublishLayout(bool force)
     {
         try
@@ -583,8 +725,13 @@ static class WinKeyGuard
         return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
     }
 
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args != null && args.Length > 0)
+        {
+            Environment.ExitCode = RunOneShot(args);
+            return;
+        }
         bool created;
         using (Mutex mutex = new Mutex(true, "Local\\KomorebiWinKeyGuard", out created))
         {

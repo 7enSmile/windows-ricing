@@ -34,6 +34,26 @@ async function action(...args) {
   catch (err) { console.error('Topbar action failed:', err); }
 }
 
+// Click actions run in the already compiled, tiny WinKeyGuard executable in
+// one-shot argument mode. This avoids starting Windows PowerShell (~0.5 s) for
+// every workspace/window/language click; the command exits when it is done.
+async function guardExec(...args) {
+  const result = await zebar.shellExec(WINKEY_GUARD, args.map(String));
+  if (!result || !result.success) {
+    throw new Error((result && (result.stderr || result.stdout)) || 'WinKeyGuard action failed');
+  }
+  return String((result && result.stdout) || '').trim();
+}
+
+// Serialize quick focus clicks so two fast presses cannot race each other;
+// the second command runs immediately after the first (~0.1 s) one finishes.
+let guardActionQueue = Promise.resolve();
+function guardAction(...args) {
+  guardActionQueue = guardActionQueue
+    .then(() => guardExec(...args))
+    .catch(err => console.error('Topbar action failed:', err));
+}
+
 // ----- Native providers ------------------------------------------------------
 const providers = zebar.createProviderGroup({
   audio: { type: 'audio' },
@@ -392,7 +412,7 @@ function renderWorkspaces(output) {
       : 'Нет окон';
     badge.title = `Рабочая область ${group.name}${group.active ? ' · активная' : ''}\n${windowSummary}\nКлик — перейти`;
     badge.setAttribute('aria-label', `Рабочая область ${group.name}: ${windowSummary}`);
-    badge.onclick = () => action('-Action', 'focus-workspace', '-Workspace', String(group.index));
+    badge.onclick = () => guardAction('focus-workspace', String(group.index));
 
     const apps = el.querySelector('.workspace-apps');
     const existingWindows = new Map();
@@ -431,7 +451,7 @@ function renderWorkspaces(output) {
       button.title = win.exe ? `${win.title}\n${win.exe}\nКлик — перейти к окну` : `${win.title}\nКлик — перейти к окну`;
       button.setAttribute('aria-label', win.title);
       button.onclick = () => {
-        if (win.hwnd > 0) action('-Action', 'focus', '-Hwnd', String(win.hwnd));
+        if (win.hwnd > 0) guardAction('focus-window', String(win.hwnd), String(group.index));
       };
       const wanted = previousWindow ? previousWindow.nextSibling : apps.firstChild;
       if (wanted !== button) apps.insertBefore(button, wanted);
@@ -593,7 +613,13 @@ $('audio').onwheel = event => {
   audio.setVolume(volume);
 };
 
-$('language').onclick = () => action('-Action', 'switch-language');
+$('language').onclick = async () => {
+  try { await guardExec('switch-language'); }
+  catch (err) {
+    console.error('Fast topbar language switch failed:', err);
+    await action('-Action', 'switch-language');
+  }
+};
 
 $('power').querySelector('.glyph').textContent = ICONS.power;
 $('power').title = 'Питание: блокировка, сон, выход, перезагрузка, выключение';
