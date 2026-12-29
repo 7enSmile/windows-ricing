@@ -3,7 +3,7 @@
 param(
     [ValidateSet(
         'snapshot', 'battery-status', 'bluetooth', 'bluetooth-devices', 'bluetooth-toggle',
-        'wifi-state', 'wifi-toggle', 'wifi-connect', 'focus', 'launch-pinned',
+        'wifi-state', 'wifi-toggle', 'wifi-connect', 'focus', 'focus-workspace', 'launch-pinned',
         'audio-default', 'power-lock', 'power-sleep', 'power-signout',
         'power-restart', 'power-shutdown', 'switch-language'
     )]
@@ -12,7 +12,8 @@ param(
     [string]$Shortcut = '',
     [string]$Ssid = '',
     [string]$Password = '',
-    [string]$DeviceId = ''
+    [string]$DeviceId = '',
+    [int]$WorkspaceIndex = -1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -446,6 +447,12 @@ if ($Action -eq 'wifi-toggle') {
 if ($Action -eq 'wifi-connect') {
     Connect-Wifi $Ssid $Password | ConvertTo-Json -Depth 4 -Compress
     exit 0
+}
+
+if ($Action -eq 'focus-workspace') {
+    if ($WorkspaceIndex -lt 0) { exit 1 }
+    & $komorebic focus-workspace $WorkspaceIndex 2>$null | Out-Null
+    exit $LASTEXITCODE
 }
 
 if ($Action -eq 'focus') {

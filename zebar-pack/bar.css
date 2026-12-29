@@ -82,10 +82,63 @@ button:hover {
   letter-spacing: 0.1px;
 }
 
-.windows {
+.workspaces {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.workspace-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.workspace-group + .workspace-group { margin-left: 2px; }
+
+.workspace-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 18px;
+  max-width: 62px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-group.occupied .workspace-badge { color: var(--fg-dim); }
+
+.workspace-group.active .workspace-badge {
+  background: #101010;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.workspace-badge:hover {
+  background: var(--hover);
+  color: #ffffff;
+}
+
+.workspace-apps {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 1 auto;
   min-width: 0;
   height: 100%;
   overflow: hidden;
@@ -95,21 +148,18 @@ button:hover {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 320px;
+  max-width: 170px;
   height: 22px;
-  padding: 0 7px;
+  padding: 0 5px;
   border-radius: 4px;
   color: var(--fg-dim);
   line-height: 22px;
-  flex: 0 1 auto;
   overflow: hidden;
 }
 
-.win.focused {
-  background: #101010;
-  color: #ffffff;
-}
+.workspace-group.active .win { color: #ffffff; }
 
 .win:hover {
   background: var(--hover);
@@ -145,12 +195,6 @@ button:hover {
   font-size: 9px;
   font-weight: 600;
   line-height: 14px;
-}
-
-.empty {
-  color: var(--muted);
-  padding: 0 6px;
-  white-space: nowrap;
 }
 
 .tray {

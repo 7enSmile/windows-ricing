@@ -161,6 +161,276 @@ async function startLanguageWatcher() {
 
 startLanguageWatcher();
 
+// ----- Workspaces and running windows (event-driven) -------------------------
+// Zebar's built-in komorebi provider keeps a subscription socket to Komorebi.
+// It has no refresh interval: the provider blocks until Komorebi pushes a
+// changed state. We add no polling or timers here. Icons are cached by exe;
+// the existing snapshot backend is invoked only for an exe not in the cache.
+const WORKSPACE_ICON_CACHE_KEY = 'komorebi-omarchy.window-icons.v1';
+let workspaceIconRequestInFlight = false;
+const pendingWorkspaceIconKeys = new Set();
+const requestedWorkspaceIconKeys = new Set();
+let lastWorkspaceOutput = null;
+let lastWorkspaceSignature = '';
+const windowIconCache = loadWindowIconCache();
+
+function loadWindowIconCache() {
+  const cache = Object.create(null);
+  try {
+    const raw = localStorage.getItem(WORKSPACE_ICON_CACHE_KEY);
+    const saved = raw ? JSON.parse(raw) : null;
+    if (saved && typeof saved === 'object') {
+      for (const [key, value] of Object.entries(saved)) {
+        if (typeof value === 'string' && value.startsWith('data:image/')) cache[key] = value;
+      }
+    }
+  } catch (err) {
+    console.error('Could not load window icon cache:', err);
+  }
+  return cache;
+}
+
+function saveWindowIconCache() {
+  try { localStorage.setItem(WORKSPACE_ICON_CACHE_KEY, JSON.stringify(windowIconCache)); }
+  catch (err) { console.error('Could not save window icon cache:', err); }
+}
+
+function workspaceExeKey(exe) {
+  return String(exe || '').trim().toLowerCase();
+}
+
+function workspaceFallbackIcon(exe, title) {
+  const base = String(exe || '').split(/[\\/]/).pop().replace(/\.exe$/i, '');
+  const source = base || String(title || '').trim();
+  return source ? source[0].toUpperCase() : '•';
+}
+
+function workspaceWindowIcon(win) {
+  const key = workspaceExeKey(win.exe);
+  if (key && windowIconCache[key]) return windowIconCache[key];
+  const nativeIcon = typeof win.iconPath === 'string' ? win.iconPath : '';
+  if (key && nativeIcon.startsWith('data:image/')) {
+    windowIconCache[key] = nativeIcon;
+    saveWindowIconCache();
+    return nativeIcon;
+  }
+  return '';
+}
+
+function collectWorkspaceWindows(workspace) {
+  const result = [];
+  const seen = new Set();
+  function add(win) {
+    if (!win || typeof win !== 'object') return;
+    const hwnd = Number(win.hwnd) > 0 ? Number(win.hwnd) : 0;
+    const exe = String(win.exe || '').trim();
+    const title = String(win.title || '').replace(/\s+/g, ' ').trim() ||
+      exe.replace(/\.exe$/i, '') || 'Окно';
+    const key = hwnd ? `h${hwnd}` : win.id != null ? `i${win.id}` : `t${exe}|${title}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push({
+      key,
+      hwnd,
+      exe,
+      title,
+      icon: workspaceWindowIcon(win),
+      fallback: workspaceFallbackIcon(exe, title),
+    });
+  }
+  for (const container of workspace.tilingContainers || []) {
+    for (const win of (container && container.windows) || []) add(win);
+  }
+  for (const win of workspace.floatingWindows || []) add(win);
+  if (workspace.monocleContainer) {
+    for (const win of workspace.monocleContainer.windows || []) add(win);
+  }
+  if (workspace.maximizedWindow) add(workspace.maximizedWindow);
+  return result;
+}
+
+function buildWorkspaceModel(output) {
+  const monitor = output && (output.currentMonitor || output.focusedMonitor ||
+    (Array.isArray(output.allMonitors) ? output.allMonitors[0] : null));
+  if (!monitor || !Array.isArray(monitor.workspaces)) return null;
+  const focusedIndex = Number(monitor.focusedWorkspaceIndex);
+  const groups = [];
+  for (let index = 0; index < monitor.workspaces.length; index++) {
+    const workspace = monitor.workspaces[index];
+    if (!workspace) continue;
+    const customName = String(workspace.name || '').trim();
+    // Scratchpad is a hidden auxiliary workspace, not one of the 1..10 areas.
+    if (customName.toLowerCase() === 'scratchpad') continue;
+    const name = customName || String(index + 1);
+    const windows = collectWorkspaceWindows(workspace);
+    groups.push({ key: `${index}:${name}`, index, name, active: index === focusedIndex, windows });
+  }
+  return groups.length ? groups : null;
+}
+
+function workspaceModelSignature(groups) {
+  return JSON.stringify(groups.map(group => [
+    group.index,
+    group.name,
+    group.active,
+    group.windows.map(win => [win.key, win.title, win.exe, win.icon || `^${win.fallback}`]),
+  ]));
+}
+
+function requestWorkspaceIcons(groups) {
+  const missing = new Set();
+  for (const group of groups) {
+    for (const win of group.windows) {
+      const key = workspaceExeKey(win.exe);
+      if (!key || win.icon || requestedWorkspaceIconKeys.has(key)) continue;
+      requestedWorkspaceIconKeys.add(key);
+      pendingWorkspaceIconKeys.add(key);
+      missing.add(key);
+    }
+  }
+  if (missing.size && !workspaceIconRequestInFlight) void refreshWorkspaceIcons();
+}
+
+async function refreshWorkspaceIcons() {
+  if (workspaceIconRequestInFlight) return;
+  workspaceIconRequestInFlight = true;
+  pendingWorkspaceIconKeys.clear();
+  let changed = false;
+  try {
+    // One-time lookup per newly seen exe. The backend reads Komorebi state once
+    // and extracts associated icons; it is not scheduled or called while idle.
+    const snapshot = await backend('-Action', 'snapshot');
+    for (const win of (snapshot && snapshot.windows) || []) {
+      const key = workspaceExeKey(win.exe);
+      const icon = typeof win.icon === 'string' && win.icon.startsWith('data:image/') ? win.icon : '';
+      if (key && icon && windowIconCache[key] !== icon) {
+        windowIconCache[key] = icon;
+        changed = true;
+      }
+    }
+    if (changed) saveWindowIconCache();
+  } catch (err) {
+    console.error('Could not read window icons:', err);
+  } finally {
+    workspaceIconRequestInFlight = false;
+    if (changed && lastWorkspaceOutput) {
+      lastWorkspaceSignature = '';
+      renderWorkspaces(lastWorkspaceOutput);
+    }
+    // A new exe may have appeared while the snapshot was in flight. Coalesce
+    // those requests into another pass, still without any timer.
+    if (pendingWorkspaceIconKeys.size) void refreshWorkspaceIcons();
+  }
+}
+
+function renderWorkspaces(output) {
+  const box = $('workspaces');
+  const groups = buildWorkspaceModel(output);
+  if (!groups) {
+    box.hidden = true;
+    lastWorkspaceSignature = '';
+    return;
+  }
+  requestWorkspaceIcons(groups);
+  const signature = workspaceModelSignature(groups);
+  if (signature === lastWorkspaceSignature) return;
+  lastWorkspaceSignature = signature;
+  box.hidden = false;
+
+  const existingGroups = new Map();
+  for (const el of box.children) existingGroups.set(el.dataset.key, el);
+  let previousGroup = null;
+
+  for (const group of groups) {
+    let el = existingGroups.get(group.key);
+    if (el) {
+      existingGroups.delete(group.key);
+    } else {
+      el = document.createElement('div');
+      el.dataset.key = group.key;
+      el.className = 'workspace-group';
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'workspace-badge';
+      const apps = document.createElement('div');
+      apps.className = 'workspace-apps';
+      el.append(badge, apps);
+    }
+    el.className = 'workspace-group' +
+      (group.active ? ' active' : '') +
+      (group.windows.length ? ' occupied' : '');
+
+    const badge = el.querySelector('.workspace-badge');
+    setText(badge, group.name);
+    const windowSummary = group.windows.length
+      ? group.windows.map(win => win.title).join('\n')
+      : 'Нет окон';
+    badge.title = `Рабочая область ${group.name}${group.active ? ' · активная' : ''}\n${windowSummary}\nКлик — перейти`;
+    badge.setAttribute('aria-label', `Рабочая область ${group.name}: ${windowSummary}`);
+    badge.onclick = () => action('-Action', 'focus-workspace', '-Workspace', String(group.index));
+
+    const apps = el.querySelector('.workspace-apps');
+    const existingWindows = new Map();
+    for (const child of apps.children) existingWindows.set(child.dataset.key, child);
+    let previousWindow = null;
+    for (const win of group.windows) {
+      let button = existingWindows.get(win.key);
+      if (button) {
+        existingWindows.delete(win.key);
+      } else {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'win';
+        button.dataset.key = win.key;
+        const img = document.createElement('img');
+        img.className = 'icon';
+        img.alt = '';
+        img.draggable = false;
+        const fallback = document.createElement('span');
+        fallback.className = 'fallback-icon';
+        fallback.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('span');
+        label.className = 'label';
+        button.append(img, fallback, label);
+      }
+      const img = button.querySelector('.icon');
+      const fallback = button.querySelector('.fallback-icon');
+      if (win.icon) {
+        if (img.getAttribute('src') !== win.icon) img.src = win.icon;
+        img.hidden = false;
+        fallback.hidden = true;
+      } else {
+        img.hidden = true;
+        img.removeAttribute('src');
+        fallback.hidden = false;
+        setText(fallback, win.fallback);
+      }
+      setText(button.querySelector('.label'), win.title);
+      button.title = win.exe ? `${win.title}\n${win.exe}\nКлик — перейти к окну` : `${win.title}\nКлик — перейти к окну`;
+      button.setAttribute('aria-label', win.title);
+      button.onclick = () => {
+        if (win.hwnd > 0) action('-Action', 'focus', '-Hwnd', String(win.hwnd));
+      };
+      const wanted = previousWindow ? previousWindow.nextSibling : apps.firstChild;
+      if (wanted !== button) apps.insertBefore(button, wanted);
+      previousWindow = button;
+    }
+    for (const stale of existingWindows.values()) stale.remove();
+
+    const wantedGroup = previousGroup ? previousGroup.nextSibling : box.firstChild;
+    if (wantedGroup !== el) box.insertBefore(el, wantedGroup);
+    previousGroup = el;
+  }
+  for (const stale of existingGroups.values()) stale.remove();
+}
+
+const workspaceProvider = zebar.createProvider({ type: 'komorebi' });
+workspaceProvider.onOutput(output => {
+  lastWorkspaceOutput = output;
+  renderWorkspaces(output);
+});
+workspaceProvider.onError(err => console.error('Native komorebi provider error:', err));
+
 const HIDDEN_TRAY_EXES = new Set(['explorer.exe', 'zebar.exe', 'thide.exe', 'flow.launcher.exe', 'flowlauncher.exe']);
 // Windows notification-area icons for volume and battery duplicate the bar's
 // own white status indicators. Their shell GUIDs are stable; the tooltip
