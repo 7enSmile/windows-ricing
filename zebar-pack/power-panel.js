@@ -1,6 +1,8 @@
 import * as zebar from './zebar.mjs';
+import { setupWarmPanel } from './panel-warm.js';
 
 const BACKEND = '{{USER_HOME_ESCAPED}}\\.config\\komorebi-omarchy\\Bar-Backend.ps1';
+const WINKEY_GUARD = '{{USER_HOME_ESCAPED}}\\.config\\komorebi-omarchy\\Komorebi-WinKeyGuard.exe';
 const POWERSHELL = 'powershell.exe';
 const $ = id => document.getElementById(id);
 
@@ -31,10 +33,12 @@ const ACTIONS = [
 let busy = false;
 let pending = null;
 let blurCloseArmed = false;
+let panelLifecycle = null;
 setTimeout(() => { blurCloseArmed = true; }, 800);
 
 function closePanel() {
-  try { zebar.currentWidget().window.tauri.close(); } catch { }
+  if (panelLifecycle) panelLifecycle.closePanel();
+  else { try { zebar.currentWidget().window.tauri.close(); } catch { } }
 }
 
 function showStatus(text, kind = '') {
@@ -50,6 +54,13 @@ async function backend(...args) {
   if (!result || !result.success) throw new Error((result && (result.stderr || result.stdout)) || 'backend error');
   const output = (result.stdout || '').trim();
   return output ? JSON.parse(output) : null;
+}
+
+async function guardExec(...args) {
+  const result = await zebar.shellExec(WINKEY_GUARD, args.map(String));
+  if (!result || !result.success) {
+    throw new Error((result && (result.stderr || result.stdout)) || 'WinKeyGuard action failed');
+  }
 }
 
 function renderActions() {
@@ -105,8 +116,16 @@ async function perform(action) {
   showStatus(`${action.label}…`);
   renderActions();
   try {
-    const result = await backend('-Action', 'power-' + action.id);
-    if (!result || !result.ok) {
+    let completed = false;
+    try {
+      await guardExec('power', action.id);
+      completed = true;
+    } catch (fastError) {
+      console.error('Fast power action failed:', fastError);
+      const result = await backend('-Action', 'power-' + action.id);
+      completed = !!(result && result.ok);
+    }
+    if (!completed) {
       busy = false;
       showStatus('Не удалось выполнить действие.', 'error');
       renderActions();
@@ -136,5 +155,18 @@ window.addEventListener('keydown', event => {
   }
 });
 
-renderActions();
-requestAnimationFrame(() => document.body.classList.add('shown'));
+panelLifecycle = setupWarmPanel(zebar, 'power-panel', {
+  onShow() {
+    busy = false;
+    pending = null;
+    $('confirm').classList.add('hidden');
+    showStatus('');
+    renderActions();
+  },
+  onHide() {
+    busy = false;
+    pending = null;
+    $('confirm').classList.add('hidden');
+    showStatus('');
+  },
+});

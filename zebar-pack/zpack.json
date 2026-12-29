@@ -70,7 +70,7 @@
       "htmlPath": "./audio-panel.html",
       "zOrder": "top_most",
       "shownInTaskbar": false,
-      "focused": true,
+      "focused": false,
       "resizable": false,
       "transparent": true,
       "includeFiles": [
@@ -123,7 +123,7 @@
       "htmlPath": "./power-panel.html",
       "zOrder": "top_most",
       "shownInTaskbar": false,
-      "focused": true,
+      "focused": false,
       "resizable": false,
       "transparent": true,
       "includeFiles": [
