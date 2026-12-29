@@ -6,9 +6,9 @@
   "default_container_padding": 3,
   "global_work_area_offset": {
     "left": 0,
-    "top": 32,
+    "top": 24,
     "right": 0,
-    "bottom": 32
+    "bottom": 24
   },
   "border": true,
   "border_width": 2,

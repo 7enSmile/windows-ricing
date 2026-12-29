@@ -100,16 +100,17 @@ function Get-TopbarMetrics {
     # One visual gap for every edge and between windows. With border width 2
     # and workspace/container padding 3, the visible gap is 6 px everywhere:
     # screen edge -> border, bar -> border and border -> border between tiles.
-    # The bar itself is also inset 6 physical px from the top edge. Zebar uses
+    # The bar is 18 CSS px high with 16 px controls. It is also inset 6 physical px from the top edge. Zebar uses
     # logical CSS pixels for offsetY, so convert that physical margin to DIPs.
     $visualGap = 6
-    $barHeight = [int][Math]::Floor(26 * $dpi / 96)
+    $barHeight = [int][Math]::Floor(18 * $dpi / 96)
     $topOffset = $barHeight + $visualGap
     $offsetY = $visualGap * 96.0 / $dpi
     return [pscustomobject]@{
         Dpi = $dpi
         BarHeight = $barHeight
         TopOffset = $topOffset
+        BottomOffset = $topOffset
         OffsetY = [Math]::Round($offsetY, 4)
     }
 }
@@ -120,6 +121,7 @@ function Install-KomorebiConfig([string]$Source, [string]$Destination, [string]$
     $metrics = Get-TopbarMetrics
     $config = (Read-Template $Source) | ConvertFrom-Json
     $config.global_work_area_offset.top = $metrics.TopOffset
+    $config.global_work_area_offset.bottom = $metrics.BottomOffset
     $bytes = $Utf8NoBom.GetBytes(($config | ConvertTo-Json -Depth 100))
     if (Test-Path -LiteralPath $Destination -PathType Leaf) {
         $existing = [IO.File]::ReadAllBytes($Destination)
@@ -132,7 +134,7 @@ function Install-KomorebiConfig([string]$Source, [string]$Destination, [string]$
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
     [IO.File]::WriteAllBytes($Destination, $bytes)
     Write-Host "  установлен:   $Destination"
-    Write-Host "  DPI=$($metrics.Dpi), верхний отступ=$($metrics.TopOffset) px, offsetY панели=$($metrics.OffsetY) px"
+    Write-Host "  DPI=$($metrics.Dpi), верхний и нижний резерв=$($metrics.TopOffset) px, offsetY панели=$($metrics.OffsetY) px"
 }
 
 function Backup-IfNeeded([string]$Destination, [string]$Key) {
