@@ -142,12 +142,6 @@ static class WinKeyGuard
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool LockWorkStation();
-
-    [DllImport("powrprof.dll")]
-    private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
-
     private static HookProc hookCallback;
     private static bool winDown;
     private static bool usedAsModifier;
@@ -530,130 +524,6 @@ static class WinKeyGuard
         }
     }
 
-    private static int RunDetached(string executable, string arguments)
-    {
-        try
-        {
-            ProcessStartInfo start = new ProcessStartInfo(executable, arguments);
-            start.UseShellExecute = false;
-            start.CreateNoWindow = true;
-            start.WindowStyle = ProcessWindowStyle.Hidden;
-            Process.Start(start);
-            return 0;
-        }
-        catch (Exception error)
-        {
-            if (DebugMode) Log("detached command failed: " + error.Message);
-            return 10;
-        }
-    }
-
-    private static int RunPowerAction(string action)
-    {
-        string shutdown = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            @"System32\shutdown.exe");
-        switch (action)
-        {
-            case "lock": return LockWorkStation() ? 0 : 11;
-            case "sleep": return SetSuspendState(false, true, false) ? 0 : 12;
-            case "signout": return RunDetached(shutdown, "/l");
-            case "restart": return RunDetached(shutdown, "/r /t 0");
-            case "shutdown": return RunDetached(shutdown, "/s /t 0");
-            default: return 2;
-        }
-    }
-
-    // Default output switch is the only part of the audio panel that needs
-    // Core Audio COM. Keep it here so selecting an output does not start
-    // Windows PowerShell. Volume, mute and dragging already use Zebar's native
-    // event-driven audio provider and never hit this path.
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] private class AudioDeviceEnumeratorCom { }
-    [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")] private class AudioPolicyConfigCom { }
-    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IAudioDeviceEnumerator
-    {
-        [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
-        [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IAudioDevice device);
-    }
-    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IAudioDevice
-    {
-        [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
-        [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
-        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
-    }
-    [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IAudioPolicyConfig
-    {
-        [PreserveSig] int GetMixFormat(IntPtr n, IntPtr f);
-        [PreserveSig] int GetDeviceFormat(IntPtr n, int d, IntPtr f);
-        [PreserveSig] int ResetDeviceFormat(IntPtr n);
-        [PreserveSig] int SetDeviceFormat(IntPtr n, IntPtr e, IntPtr m);
-        [PreserveSig] int GetProcessingPeriod(IntPtr n, int d, IntPtr p, IntPtr m);
-        [PreserveSig] int SetProcessingPeriod(IntPtr n, IntPtr p);
-        [PreserveSig] int GetShareMode(IntPtr n, IntPtr m);
-        [PreserveSig] int SetShareMode(IntPtr n, IntPtr m);
-        [PreserveSig] int GetPropertyValue(IntPtr n, int b, IntPtr k, IntPtr v);
-        [PreserveSig] int SetPropertyValue(IntPtr n, int b, IntPtr k, IntPtr v);
-        [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
-        [PreserveSig] int SetEndpointVisibility(IntPtr n, int v);
-    }
-
-    private static int SetDefaultAudioOutput(string deviceId)
-    {
-        if (string.IsNullOrWhiteSpace(deviceId)) return 2;
-        try
-        {
-            IAudioPolicyConfig policy = (IAudioPolicyConfig)new AudioPolicyConfigCom();
-            for (int role = 0; role < 3; role++)
-            {
-                int hr = policy.SetDefaultEndpoint(deviceId, role);
-                if (hr != 0) return 13;
-            }
-            return 0;
-        }
-        catch (Exception error)
-        {
-            if (DebugMode) Log("audio default failed: " + error.Message);
-            return 14;
-        }
-    }
-
-    private static bool BelongsToZebar(IntPtr hwnd)
-    {
-        if (hwnd == IntPtr.Zero) return false;
-        try
-        {
-            uint processId;
-            GetWindowThreadProcessId(hwnd, out processId);
-            return processId != 0 && string.Equals(Process.GetProcessById((int)processId).ProcessName,
-                "zebar", StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return false; }
-    }
-
-    // Prewarming hidden widgets at logon briefly activates a Zebar helper
-    // window. Put focus back only if the current foreground is still a hidden
-    // or Zebar-owned window; an app activated by the user in the meantime wins.
-    private static int RestoreFocus(long hwndValue)
-    {
-        IntPtr target = new IntPtr(hwndValue);
-        if (target == IntPtr.Zero || !IsWindow(target) || !IsWindowVisible(target) || BelongsToZebar(target))
-        {
-            InitializeLastExternalWindow();
-            target = ResolveLayoutTarget();
-        }
-        if (target == IntPtr.Zero || !IsWindow(target) || !IsWindowVisible(target) || BelongsToZebar(target))
-            return 0;
-        IntPtr current = GetForegroundWindow();
-        if (current == target) return 0;
-        if (current != IntPtr.Zero && IsWindowVisible(current) && !BelongsToZebar(current)) return 0;
-        SwitchToThisWindow(target, true);
-        BringWindowToTop(target);
-        SetForegroundWindow(target);
-        return GetForegroundWindow() == target ? 0 : 7;
-    }
-
     private static int RunOneShot(string[] args)
     {
         try
@@ -675,25 +545,6 @@ static class WinKeyGuard
             if (args.Length == 1 && args[0] == "switch-language")
             {
                 return RelayGuardCommand("switch", "OK");
-            }
-            if (args.Length == 2 && args[0] == "power")
-            {
-                return RunPowerAction(args[1]);
-            }
-            if (args.Length == 2 && args[0] == "audio-default")
-            {
-                return SetDefaultAudioOutput(args[1]);
-            }
-            if (args.Length == 1 && args[0] == "foreground")
-            {
-                Console.WriteLine(GetForegroundWindow().ToInt64().ToString());
-                return 0;
-            }
-            if (args.Length == 2 && args[0] == "restore-focus")
-            {
-                long hwnd;
-                if (!long.TryParse(args[1], out hwnd)) return 2;
-                return RestoreFocus(hwnd);
             }
             return 2;
         }

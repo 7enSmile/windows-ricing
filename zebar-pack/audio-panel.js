@@ -1,8 +1,6 @@
 import * as zebar from './zebar.mjs';
-import { setupWarmPanel } from './panel-warm.js';
 
 const BACKEND = '{{USER_HOME_ESCAPED}}\\.config\\komorebi-omarchy\\Bar-Backend.ps1';
-const WINKEY_GUARD = '{{USER_HOME_ESCAPED}}\\.config\\komorebi-omarchy\\Komorebi-WinKeyGuard.exe';
 const POWERSHELL = 'powershell.exe';
 const $ = id => document.getElementById(id);
 
@@ -13,7 +11,7 @@ const GLYPH = {
   check: '\u{F012C}',
 };
 
-let provider = null;
+const provider = zebar.createProvider({ type: 'audio' });
 let out = null;
 let dragging = false;
 let busy = false;
@@ -22,36 +20,10 @@ let lastOutputsSignature = '';
 let wantVolume = null;
 let volumeFrame = 0;
 let blurCloseArmed = false;
-let panelLifecycle = null;
 setTimeout(() => { blurCloseArmed = true; }, 800);
 
-function startAudioProvider() {
-  if (provider) return;
-  const next = zebar.createProvider({ type: 'audio' });
-  provider = next;
-  next.onOutput(output => {
-    if (provider !== next) return;
-    out = output;
-    render();
-  });
-  next.onError(error => {
-    if (provider !== next) return;
-    showStatus('Не удалось получить данные звука.', 'error');
-    console.error(error);
-  });
-}
-
-function stopAudioProvider() {
-  const old = provider;
-  if (!old) return;
-  provider = null;
-  try { Promise.resolve(old.stop()).catch(() => { }); }
-  catch { }
-}
-
 function closePanel() {
-  if (panelLifecycle) panelLifecycle.closePanel();
-  else { try { zebar.currentWidget().window.tauri.close(); } catch { } }
+  try { zebar.currentWidget().window.tauri.close(); } catch { }
 }
 
 function showStatus(text, kind = '') {
@@ -148,7 +120,6 @@ function setMaster(value) {
     volumeFrame = 0;
     const dev = out && out.defaultPlaybackDevice;
     if (!dev) return;
-    if (!provider) return;
     provider.output.setVolume(wantVolume, { deviceId: dev.deviceId });
     if (dev.isMuted && wantVolume > 0) provider.output.setMute(false, { deviceId: dev.deviceId });
   });
@@ -156,7 +127,7 @@ function setMaster(value) {
 
 const toggleMute = () => {
   const dev = out && out.defaultPlaybackDevice;
-  if (dev && provider) provider.output.setMute(!dev.isMuted, { deviceId: dev.deviceId });
+  if (dev) provider.output.setMute(!dev.isMuted, { deviceId: dev.deviceId });
 };
 
 async function backend(...args) {
@@ -168,34 +139,19 @@ async function backend(...args) {
   return output ? JSON.parse(output) : null;
 }
 
-async function guardExec(...args) {
-  const result = await zebar.shellExec(WINKEY_GUARD, args.map(String));
-  if (!result || !result.success) {
-    throw new Error((result && (result.stderr || result.stdout)) || 'WinKeyGuard action failed');
-  }
-}
-
 async function switchOutput(device) {
   if (busy || device.deviceId === out?.defaultPlaybackDevice?.deviceId) return;
   busy = true;
   showStatus(`Переключение вывода на «${device.name}»…`);
   render();
   try {
-    let switched = false;
-    try {
-      await guardExec('audio-default', device.deviceId);
-      switched = true;
-    } catch (fastError) {
-      console.error('Fast audio-default action failed:', fastError);
-      const result = await backend('-Action', 'audio-default', '-DeviceId', device.deviceId);
-      switched = !!(result && result.ok);
-    }
-    if (!switched) {
+    const result = await backend('-Action', 'audio-default', '-DeviceId', device.deviceId);
+    if (!result || !result.ok) {
       showStatus('Не удалось переключить устройство вывода.', 'error');
     } else {
       showStatus(`Вывод переключён на «${device.name}».`, 'good');
       await new Promise(resolve => setTimeout(resolve, 450));
-      if (provider) await provider.restart();
+      await provider.restart();
     }
   } catch (err) {
     showStatus('Не удалось переключить устройство вывода.', 'error');
@@ -205,6 +161,15 @@ async function switchOutput(device) {
     render();
   }
 }
+
+provider.onOutput(output => {
+  out = output;
+  render();
+});
+provider.onError(error => {
+  showStatus('Не удалось получить данные звука.', 'error');
+  console.error(error);
+});
 
 $('mute').onclick = toggleMute;
 $('volume').addEventListener('input', event => {
@@ -239,16 +204,4 @@ window.addEventListener('keydown', event => {
   }
 });
 
-panelLifecycle = setupWarmPanel(zebar, 'audio-panel', {
-  onShow() {
-    dragging = false;
-    showStatus('');
-    startAudioProvider();
-    render();
-  },
-  onHide() {
-    stopAudioProvider();
-    dragging = false;
-    showStatus('');
-  },
-});
+requestAnimationFrame(() => document.body.classList.add('shown'));

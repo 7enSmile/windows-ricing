@@ -60,89 +60,13 @@ const providers = zebar.createProviderGroup({
   systray: { type: 'systray' },
 });
 
-const PANEL_WIDGETS = ['audio-panel', 'power-panel'];
-const PANEL_REQUEST_PREFIX = 'komorebi-omarchy.panel-request.';
-const PANEL_READY_PREFIX = 'komorebi-omarchy.panel-ready.';
-const panelReadyWaiters = new Map();
-
-function panelRequestKey(name) {
-  return `${PANEL_REQUEST_PREFIX}${name}.v1`;
-}
-
-function panelReadyKey(name) {
-  return `${PANEL_READY_PREFIX}${name}.v1`;
-}
-
 async function openPanel(name) {
   try {
-    // A prewarmed hidden panel hears this standard cross-window storage event
-    // and shows itself; for a cold panel the same request is read on startup.
-    try {
-      localStorage.setItem(panelRequestKey(name), JSON.stringify({
-        name,
-        nonce: `${Date.now()}-${Math.random()}`,
-        at: Date.now(),
-      }));
-    } catch (err) {
-      console.error('Could not signal warm panel:', err);
-    }
     await zebar.startWidgetPreset(name, 'default', { packId: 'komorebi-omarchy' });
   } catch (err) {
     console.error('Could not open topbar panel:', err);
   }
 }
-
-// Create both menus once while Zebar starts, with focused=false in zpack.json.
-// panel-warm.js keeps them hidden and transparent until requested. No timer or
-// polling keeps them alive; reusing the renderer removes the cold WebView pause
-// on every audio/power click. These two prewarmed renderers do reserve memory.
-window.addEventListener('storage', event => {
-  if (!event.key || !event.key.startsWith(PANEL_READY_PREFIX) || !event.newValue) return;
-  const name = event.key.slice(PANEL_READY_PREFIX.length).replace(/\.v1$/, '');
-  const resolve = panelReadyWaiters.get(name);
-  if (resolve) {
-    panelReadyWaiters.delete(name);
-    resolve(true);
-  }
-});
-
-function waitForPanelReady(name) {
-  if (localStorage.getItem(panelReadyKey(name))) return Promise.resolve(true);
-  return new Promise(resolve => {
-    panelReadyWaiters.set(name, resolve);
-    // Startup-only safety deadline; never scheduled in normal idle operation.
-    setTimeout(() => {
-      if (panelReadyWaiters.get(name) === resolve) {
-        panelReadyWaiters.delete(name);
-        resolve(false);
-      }
-    }, 3000);
-  });
-}
-
-async function prewarmTopbarPanels() {
-  let previousForeground = '0';
-  try { previousForeground = (await guardExec('foreground')).trim() || '0'; }
-  catch (err) { console.error('Could not read foreground before prewarm:', err); }
-  const starts = [];
-  for (const name of PANEL_WIDGETS) {
-    try {
-      localStorage.removeItem(panelRequestKey(name));
-      localStorage.removeItem(panelReadyKey(name));
-    } catch { }
-    starts.push(Promise.resolve(zebar.startWidgetPreset(name, 'default', { packId: 'komorebi-omarchy' }))
-      .catch(err => console.error(`Could not prewarm ${name}:`, err)));
-  }
-  await Promise.all(starts);
-  await Promise.all(PANEL_WIDGETS.map(waitForPanelReady));
-  // Creating and hiding these windows focuses a hidden Zebar helper window.
-  // Guard restores the previously active app only if the user has not already
-  // switched to another visible window in the meantime.
-  try { await guardExec('restore-focus', previousForeground); }
-  catch (err) { console.error('Could not restore focus after prewarm:', err); }
-}
-
-prewarmTopbarPanels();
 
 function renderAudio(audio) {
   const button = $('audio');
