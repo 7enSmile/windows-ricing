@@ -84,6 +84,40 @@ function Read-Template([string]$Path) {
     return Convert-TemplateText ([IO.File]::ReadAllText($Path))
 }
 
+function Get-DisplayDpi {
+    $dpi = 96
+    try {
+        $value = [int](Get-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction Stop).AppliedDPI
+        if ($value -ge 96) { $dpi = $value }
+    } catch { }
+    return $dpi
+}
+
+function Install-KomorebiConfig([string]$Source, [string]$Destination, [string]$BackupKey = '') {
+    # The Zebar bar is 26 DIP high, so its physical height follows the Windows
+    # display scale: 26 px at 100%, 32 px at 125%, 39 px at 150%. The top work
+    # area offset must match that height or the bar appears shifted upward on
+    # 100% displays. Keep the shipped file valid at the laptop's 125% default
+    # and write the value for this machine's DPI into the installed profile.
+    $dpi = Get-DisplayDpi
+    $topOffset = [int][Math]::Floor(26 * $dpi / 96)
+    $config = (Read-Template $Source) | ConvertFrom-Json
+    $config.global_work_area_offset.top = $topOffset
+    $bytes = $Utf8NoBom.GetBytes(($config | ConvertTo-Json -Depth 100))
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+        $existing = [IO.File]::ReadAllBytes($Destination)
+        if ([Linq.Enumerable]::SequenceEqual([byte[]]$existing, [byte[]]$bytes)) {
+            Write-Host "  без изменений: $Destination"
+            return
+        }
+        if ($BackupKey) { Backup-IfNeeded $Destination $BackupKey }
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
+    [IO.File]::WriteAllBytes($Destination, $bytes)
+    Write-Host "  установлен:   $Destination"
+    Write-Host "  DPI=$dpi, верхний отступ панели=$topOffset px"
+}
+
 function Backup-IfNeeded([string]$Destination, [string]$Key) {
     if (-not (Test-Path -LiteralPath $Destination -PathType Leaf)) { return }
     $backup = Join-Path $BackupRoot $Key
@@ -292,7 +326,7 @@ Write-Host '  резервные копии проверены'
 
 # ----- Configs and launcher scripts ------------------------------------------
 Write-Step 'Установка конфигурации Komorebi, whkd и вспомогательных скриптов'
-Install-TemplateFile (Join-Path $Stage 'komorebi.json') (Join-Path $HomeDir 'komorebi.json') 'komorebi.json'
+Install-KomorebiConfig (Join-Path $Stage 'komorebi.json') (Join-Path $HomeDir 'komorebi.json') 'komorebi.json'
 Install-TemplateFile (Join-Path $Stage 'whkdrc') $WhkdConfig 'whkdrc'
 foreach ($name in 'Toggle-Scratchpad.ps1', 'Switch-InputLanguage.ps1', 'Restart-KomorebiHotkeys.ps1', 'Open-FlowLauncher.ps1', 'Bar-Backend.ps1', 'Start-Omarchy.ps1', 'OmarchyLauncher.cs', 'NoTitlebarMaximize.cs', 'WinKeyGuard.cs') {
     Install-TemplateFile (Join-Path $Stage $name) (Join-Path $ConfigDir $name)
