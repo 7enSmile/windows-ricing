@@ -102,6 +102,18 @@ button:hover {
 
 .workspace-group + .workspace-group { margin-left: 2px; }
 
+/* A quiet hairline instead of a text glyph: it separates groups without
+   competing with workspace numbers or app icons. */
+.workspace-group + .workspace-group::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 1px;
+  height: 12px;
+  margin: 0 3px 0 1px;
+  border-radius: 1px;
+  background: #2b2b2b;
+}
+
 .workspace-badge {
   display: inline-flex;
   align-items: center;
