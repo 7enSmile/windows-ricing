@@ -631,7 +631,7 @@ let clockTimer = null;
 function renderClock() {
   const now = new Date();
   const pad = value => String(value).padStart(2, '0');
-  setText($('clock'), `${pad(now.getHours())}:${pad(now.getMinutes())}  ${pad(now.getDate())}.${pad(now.getMonth() + 1)}`);
+  setText($('clock'), `${pad(now.getHours())}:${pad(now.getMinutes())} | ${pad(now.getDate())}.${pad(now.getMonth() + 1)}`);
   const nextMinute = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes() + 1, 0, 30);
   clockTimer = setTimeout(renderClock, Math.max(100, nextMinute.getTime() - Date.now()));
 }
