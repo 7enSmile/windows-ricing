@@ -74,7 +74,7 @@ function Update-ProcessPath {
 function Convert-TemplateText([string]$Text) {
     $escaped = $HomeDir.Replace('\', '\\')
     $slashed = $HomeDir.Replace('\', '/')
-    $topbarOffsetY = (Get-TopbarMetrics).OffsetY
+    $topbarOffsetY = (Get-TopbarMetrics).OffsetY.ToString('0.####', [Globalization.CultureInfo]::InvariantCulture)
     return $Text.
         Replace('{{USER_HOME_ESCAPED}}', $escaped).
         Replace('{{USER_HOME_SLASHED}}', $slashed).
@@ -97,25 +97,26 @@ function Get-DisplayDpi {
 
 function Get-TopbarMetrics {
     $dpi = Get-DisplayDpi
-    # The bar is 26 CSS pixels high. At 125% it is physically 32 px and fills
-    # the 32 px work-area reserve. At 100% it is only 26 px, so reserve the
-    # same 32 px and center the bar inside that band with a small margin above
-    # and below instead of leaving it flush against the top edge.
+    # One visual gap for every edge and between windows. With border width 2
+    # and workspace/container padding 3, the visible gap is 6 px everywhere:
+    # screen edge -> border, bar -> border and border -> border between tiles.
+    # The bar itself is also inset 6 physical px from the top edge. Zebar uses
+    # logical CSS pixels for offsetY, so convert that physical margin to DIPs.
+    $visualGap = 6
     $barHeight = [int][Math]::Floor(26 * $dpi / 96)
-    $topOffset = [Math]::Max(32, $barHeight)
-    $offsetY = [int][Math]::Floor(($topOffset - $barHeight) / 2)
+    $topOffset = $barHeight + $visualGap
+    $offsetY = $visualGap * 96.0 / $dpi
     return [pscustomobject]@{
         Dpi = $dpi
         BarHeight = $barHeight
         TopOffset = $topOffset
-        OffsetY = $offsetY
+        OffsetY = [Math]::Round($offsetY, 4)
     }
 }
 
 function Install-KomorebiConfig([string]$Source, [string]$Destination, [string]$BackupKey = '') {
-    # Keep at least the 32 px design reserve; high-DPI screens grow beyond it.
-    # zpack.json gets a per-DPI vertical offset that centers the shorter bar
-    # inside that reserve (3 px at 100%, 0 px at 125% and above).
+    # Reserve the bar height plus the same 6 px gap used around all windows.
+    # zpack.json gets a DPI-aware vertical inset for the bar itself.
     $metrics = Get-TopbarMetrics
     $config = (Read-Template $Source) | ConvertFrom-Json
     $config.global_work_area_offset.top = $metrics.TopOffset
