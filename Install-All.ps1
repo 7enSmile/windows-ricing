@@ -74,10 +74,12 @@ function Update-ProcessPath {
 function Convert-TemplateText([string]$Text) {
     $escaped = $HomeDir.Replace('\', '\\')
     $slashed = $HomeDir.Replace('\', '/')
+    $topbarOffsetY = (Get-TopbarMetrics).OffsetY
     return $Text.
         Replace('{{USER_HOME_ESCAPED}}', $escaped).
         Replace('{{USER_HOME_SLASHED}}', $slashed).
-        Replace('{{USER_HOME}}', $HomeDir)
+        Replace('{{USER_HOME}}', $HomeDir).
+        Replace('{{TOPBAR_OFFSET_Y}}', [string]$topbarOffsetY)
 }
 
 function Read-Template([string]$Path) {
@@ -93,16 +95,30 @@ function Get-DisplayDpi {
     return $dpi
 }
 
-function Install-KomorebiConfig([string]$Source, [string]$Destination, [string]$BackupKey = '') {
-    # The Zebar bar is 26 DIP high, so its physical height follows the Windows
-    # display scale: 26 px at 100%, 32 px at 125%, 39 px at 150%. The top work
-    # area offset must match that height or the bar appears shifted upward on
-    # 100% displays. Keep the shipped file valid at the laptop's 125% default
-    # and write the value for this machine's DPI into the installed profile.
+function Get-TopbarMetrics {
     $dpi = Get-DisplayDpi
-    $topOffset = [int][Math]::Floor(26 * $dpi / 96)
+    # The bar is 26 CSS pixels high. At 125% it is physically 32 px and fills
+    # the 32 px work-area reserve. At 100% it is only 26 px, so reserve the
+    # same 32 px and center the bar inside that band with a small margin above
+    # and below instead of leaving it flush against the top edge.
+    $barHeight = [int][Math]::Floor(26 * $dpi / 96)
+    $topOffset = [Math]::Max(32, $barHeight)
+    $offsetY = [int][Math]::Floor(($topOffset - $barHeight) / 2)
+    return [pscustomobject]@{
+        Dpi = $dpi
+        BarHeight = $barHeight
+        TopOffset = $topOffset
+        OffsetY = $offsetY
+    }
+}
+
+function Install-KomorebiConfig([string]$Source, [string]$Destination, [string]$BackupKey = '') {
+    # Keep at least the 32 px design reserve; high-DPI screens grow beyond it.
+    # zpack.json gets a per-DPI vertical offset that centers the shorter bar
+    # inside that reserve (3 px at 100%, 0 px at 125% and above).
+    $metrics = Get-TopbarMetrics
     $config = (Read-Template $Source) | ConvertFrom-Json
-    $config.global_work_area_offset.top = $topOffset
+    $config.global_work_area_offset.top = $metrics.TopOffset
     $bytes = $Utf8NoBom.GetBytes(($config | ConvertTo-Json -Depth 100))
     if (Test-Path -LiteralPath $Destination -PathType Leaf) {
         $existing = [IO.File]::ReadAllBytes($Destination)
@@ -115,7 +131,7 @@ function Install-KomorebiConfig([string]$Source, [string]$Destination, [string]$
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
     [IO.File]::WriteAllBytes($Destination, $bytes)
     Write-Host "  установлен:   $Destination"
-    Write-Host "  DPI=$dpi, верхний отступ панели=$topOffset px"
+    Write-Host "  DPI=$($metrics.Dpi), верхний отступ=$($metrics.TopOffset) px, offsetY панели=$($metrics.OffsetY) px"
 }
 
 function Backup-IfNeeded([string]$Destination, [string]$Key) {
