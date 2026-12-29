@@ -147,31 +147,17 @@ button:hover {
 .win {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 170px;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
   height: 22px;
   padding: 0 5px;
   border-radius: 4px;
-  color: var(--fg-dim);
   line-height: 22px;
   overflow: hidden;
 }
 
-.workspace-group.active .win { color: #ffffff; }
-
-.win:hover {
-  background: var(--hover);
-  color: #ffffff;
-}
-
-.win .label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.win:hover { background: var(--hover); }
 
 .win .icon,
 .tray .icon {
@@ -180,7 +166,17 @@ button:hover {
   object-fit: contain;
 }
 
-.win .icon { width: 14px; height: 14px; }
+.win .icon {
+  width: 14px;
+  height: 14px;
+  opacity: 0.68;
+}
+
+.win .fallback-icon { opacity: 0.68; }
+.workspace-group.active .win .icon,
+.workspace-group.active .win .fallback-icon,
+.win:hover .icon,
+.win:hover .fallback-icon { opacity: 1; }
 
 .fallback-icon {
   display: inline-flex;

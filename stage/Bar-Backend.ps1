@@ -29,6 +29,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class KomoBarNative {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -38,6 +39,20 @@ public static class KomoBarNative {
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool LockWorkStation();
     [DllImport("powrprof.dll")] public static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowTitle);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    // UWP apps are hosted by ApplicationFrameHost.exe. Their real app process
+    // owns the visible CoreWindow child; its executable carries the app icon.
+    public static uint HostedCoreProcessId(IntPtr frame) {
+        IntPtr child = IntPtr.Zero;
+        while ((child = FindWindowEx(frame, child, "Windows.UI.Core.CoreWindow", null)) != IntPtr.Zero) {
+            uint pid;
+            GetWindowThreadProcessId(child, out pid);
+            if (pid != 0) return pid;
+        }
+        return 0;
+    }
 }
 '@
 
@@ -118,22 +133,40 @@ function Get-OpenWindows {
                 $win = $entry[0]
                 if (-not $win.hwnd) { continue }
                 $exe = [string]$win.exe
-                $key = $exe.ToLowerInvariant()
-                if (-not $iconCache.ContainsKey($key)) {
+                $iconKey = $exe.ToLowerInvariant()
+                $iconSource = $null
+                if ($exe -ieq 'ApplicationFrameHost.exe') {
+                    $hostedPid = [KomoBarNative]::HostedCoreProcessId([IntPtr][long]$win.hwnd)
+                    if ($hostedPid -gt 0) {
+                        try {
+                            $hostedProcess = Get-Process -Id $hostedPid -ErrorAction Stop
+                            if ($hostedProcess.Path) {
+                                # One cache entry per real UWP app, not per host exe.
+                                $iconKey = $hostedProcess.Path.ToLowerInvariant()
+                                $iconSource = $hostedProcess.Path
+                            }
+                        } catch { }
+                    }
+                }
+                if (-not $iconCache.ContainsKey($iconKey)) {
                     $iconData = $null
                     try {
-                        $procName = [IO.Path]::GetFileNameWithoutExtension($exe)
-                        $proc = Get-Process -Name $procName -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
-                        if ($proc) { $iconData = Get-IconDataUrl $proc.Path }
+                        if (-not $iconSource) {
+                            $procName = [IO.Path]::GetFileNameWithoutExtension($exe)
+                            $proc = Get-Process -Name $procName -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+                            if ($proc) { $iconSource = $proc.Path }
+                        }
+                        if ($iconSource) { $iconData = Get-IconDataUrl $iconSource }
                     } catch { }
-                    $iconCache[$key] = $iconData
+                    $iconCache[$iconKey] = $iconData
                 }
                 $title = if ($win.title) { [string]$win.title } else { $exe }
                 [void]$items.Add([pscustomobject][ordered]@{
                     hwnd = [long]$win.hwnd
                     title = $title
                     exe = $exe
-                    icon = $iconCache[$key]
+                    icon = $iconCache[$iconKey]
+                    iconKey = $iconKey
                     workspace = $workspaceName
                     workspaceIndex = $workspaceIndex
                     floating = [bool]$entry[1]

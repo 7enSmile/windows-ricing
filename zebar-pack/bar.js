@@ -164,15 +164,18 @@ startLanguageWatcher();
 // ----- Workspaces and running windows (event-driven) -------------------------
 // Zebar's built-in komorebi provider keeps a subscription socket to Komorebi.
 // It has no refresh interval: the provider blocks until Komorebi pushes a
-// changed state. We add no polling or timers here. Icons are cached by exe;
-// the existing snapshot backend is invoked only for an exe not in the cache.
+// changed state. We add no polling or timers here. Icons are cached by exe
+// (or by the real app behind a UWP ApplicationFrameHost window); the existing
+// snapshot backend is invoked only for an app not in the cache.
 const WORKSPACE_ICON_CACHE_KEY = 'komorebi-omarchy.window-icons.v1';
+const UWP_HOST_EXE = 'applicationframehost.exe';
 let workspaceIconRequestInFlight = false;
 const pendingWorkspaceIconKeys = new Set();
 const requestedWorkspaceIconKeys = new Set();
 let lastWorkspaceOutput = null;
 let lastWorkspaceSignature = '';
 const windowIconCache = loadWindowIconCache();
+const windowIconKeysByHwnd = new Map();
 
 function loadWindowIconCache() {
   const cache = Object.create(null);
@@ -183,6 +186,8 @@ function loadWindowIconCache() {
       for (const [key, value] of Object.entries(saved)) {
         if (typeof value === 'string' && value.startsWith('data:image/')) cache[key] = value;
       }
+      // Earlier versions cached the generic host icon for every UWP window.
+      delete cache[UWP_HOST_EXE];
     }
   } catch (err) {
     console.error('Could not load window icon cache:', err);
@@ -205,8 +210,16 @@ function workspaceFallbackIcon(exe, title) {
   return source ? source[0].toUpperCase() : '•';
 }
 
+function workspaceUwpAlias(win) {
+  const hwnd = Number(win.hwnd);
+  const alias = Number.isFinite(hwnd) && hwnd > 0 ? windowIconKeysByHwnd.get(hwnd) : null;
+  const title = String(win.title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return alias && alias.title === title ? alias.key : '';
+}
+
 function workspaceWindowIcon(win) {
-  const key = workspaceExeKey(win.exe);
+  const exeKey = workspaceExeKey(win.exe);
+  const key = exeKey === UWP_HOST_EXE ? workspaceUwpAlias(win) : exeKey;
   if (key && windowIconCache[key]) return windowIconCache[key];
   const nativeIcon = typeof win.iconPath === 'string' ? win.iconPath : '';
   if (key && nativeIcon.startsWith('data:image/')) {
@@ -282,10 +295,13 @@ function requestWorkspaceIcons(groups) {
   for (const group of groups) {
     for (const win of group.windows) {
       const key = workspaceExeKey(win.exe);
-      if (!key || win.icon || requestedWorkspaceIconKeys.has(key)) continue;
-      requestedWorkspaceIconKeys.add(key);
-      pendingWorkspaceIconKeys.add(key);
-      missing.add(key);
+      const requestKey = key === UWP_HOST_EXE && win.hwnd > 0
+        ? `uwp:${win.hwnd}:${win.title.toLowerCase()}`
+        : key;
+      if (!requestKey || win.icon || requestedWorkspaceIconKeys.has(requestKey)) continue;
+      requestedWorkspaceIconKeys.add(requestKey);
+      pendingWorkspaceIconKeys.add(requestKey);
+      missing.add(requestKey);
     }
   }
   if (missing.size && !workspaceIconRequestInFlight) void refreshWorkspaceIcons();
@@ -301,7 +317,16 @@ async function refreshWorkspaceIcons() {
     // and extracts associated icons; it is not scheduled or called while idle.
     const snapshot = await backend('-Action', 'snapshot');
     for (const win of (snapshot && snapshot.windows) || []) {
-      const key = workspaceExeKey(win.exe);
+      const hwnd = Number(win.hwnd) > 0 ? Number(win.hwnd) : 0;
+      const exeKey = workspaceExeKey(win.exe);
+      const key = String(win.iconKey || exeKey).trim().toLowerCase();
+      const title = String(win.title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const alias = hwnd ? windowIconKeysByHwnd.get(hwnd) : null;
+      if (exeKey === UWP_HOST_EXE && hwnd && key && key !== exeKey &&
+          (!alias || alias.key !== key || alias.title !== title)) {
+        windowIconKeysByHwnd.set(hwnd, { key, title });
+        changed = true;
+      }
       const icon = typeof win.icon === 'string' && win.icon.startsWith('data:image/') ? win.icon : '';
       if (key && icon && windowIconCache[key] !== icon) {
         windowIconCache[key] = icon;
@@ -389,9 +414,7 @@ function renderWorkspaces(output) {
         const fallback = document.createElement('span');
         fallback.className = 'fallback-icon';
         fallback.setAttribute('aria-hidden', 'true');
-        const label = document.createElement('span');
-        label.className = 'label';
-        button.append(img, fallback, label);
+        button.append(img, fallback);
       }
       const img = button.querySelector('.icon');
       const fallback = button.querySelector('.fallback-icon');
@@ -405,7 +428,6 @@ function renderWorkspaces(output) {
         fallback.hidden = false;
         setText(fallback, win.fallback);
       }
-      setText(button.querySelector('.label'), win.title);
       button.title = win.exe ? `${win.title}\n${win.exe}\nКлик — перейти к окну` : `${win.title}\nКлик — перейти к окну`;
       button.setAttribute('aria-label', win.title);
       button.onclick = () => {
