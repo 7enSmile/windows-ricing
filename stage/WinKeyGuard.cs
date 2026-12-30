@@ -113,6 +113,9 @@ static class WinKeyGuard
     private static extern int GetClassName(IntPtr hWnd, StringBuilder className, int maxCount);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string className, string windowTitle);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLength(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -191,11 +194,28 @@ static class WinKeyGuard
         return 0;
     }
 
-    private static IntPtr LayoutHandle(IntPtr hwnd)
+    // UWP apps (Settings, Calculator, etc.) are hosted in an outer
+    // ApplicationFrameWindow. Focus and Z-order belong to that frame, but the
+    // keyboard layout belongs to its child Windows.UI.Core.CoreWindow thread.
+    // Sending WM_INPUTLANGCHANGEREQUEST to the outer frame changes nothing:
+    // the inner input thread must be used for reading and switching layouts.
+    private static IntPtr InputWindow(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return IntPtr.Zero;
+        if (WindowClass(hwnd) == "ApplicationFrameWindow")
+        {
+            IntPtr core = FindWindowEx(hwnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+            if (core != IntPtr.Zero) return core;
+        }
+        return hwnd;
+    }
+
+    private static IntPtr LayoutHandle(IntPtr hwnd)
+    {
+        IntPtr input = InputWindow(hwnd);
+        if (input == IntPtr.Zero) return IntPtr.Zero;
         uint processId;
-        uint thread = GetWindowThreadProcessId(hwnd, out processId);
+        uint thread = GetWindowThreadProcessId(input, out processId);
         return thread != 0 ? GetKeyboardLayout(thread) : IntPtr.Zero;
     }
 
@@ -388,7 +408,8 @@ static class WinKeyGuard
     {
         uint processId;
         IntPtr target = ResolveLayoutTarget();
-        uint thread = target != IntPtr.Zero ? GetWindowThreadProcessId(target, out processId) : 0;
+        IntPtr input = InputWindow(target);
+        uint thread = input != IntPtr.Zero ? GetWindowThreadProcessId(input, out processId) : 0;
         uint languageId = (uint)(GetKeyboardLayout(thread).ToInt64() & 0xFFFFL);
         if (languageId == 0) return "";
         StringBuilder name = new StringBuilder(85);
@@ -405,8 +426,10 @@ static class WinKeyGuard
         {
             IntPtr target = ResolveLayoutTarget();
             if (target == IntPtr.Zero) return "ERR no-target";
+            IntPtr input = InputWindow(target);
+            if (input == IntPtr.Zero) return "ERR no-input-target";
             uint processId;
-            uint thread = GetWindowThreadProcessId(target, out processId);
+            uint thread = GetWindowThreadProcessId(input, out processId);
             IntPtr current = GetKeyboardLayout(thread);
             int count = GetKeyboardLayoutList(0, null);
             if (count <= 1)
@@ -419,7 +442,7 @@ static class WinKeyGuard
             int index = Array.IndexOf(layouts, current);
             if (index < 0) index = 0;
             IntPtr next = layouts[(index + 1) % count];
-            PostMessage(target, WM_INPUTLANGCHANGEREQUEST, next, IntPtr.Zero);
+            PostMessage(input, WM_INPUTLANGCHANGEREQUEST, next, IntPtr.Zero);
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(800);
             while (DateTime.UtcNow < deadline)
             {
@@ -427,7 +450,7 @@ static class WinKeyGuard
                 if (GetKeyboardLayout(thread) == next) break;
             }
             PublishLayout(false);
-            if (DebugMode) Log("switch hwnd=" + target.ToInt64() + " -> " + ReadCurrentLayout());
+            if (DebugMode) Log("switch hwnd=" + target.ToInt64() + " input=" + input.ToInt64() + " -> " + ReadCurrentLayout());
             return "OK " + ReadCurrentLayout();
         }
     }
