@@ -49,9 +49,16 @@ async function guardExec(...args) {
 // the second command runs immediately after the first (~0.1 s) one finishes.
 let guardActionQueue = Promise.resolve();
 function guardAction(...args) {
-  guardActionQueue = guardActionQueue
-    .then(() => guardExec(...args))
-    .catch(err => console.error('Topbar action failed:', err));
+  guardActionQueue = guardActionQueue.then(async () => {
+    try { await guardExec(...args); }
+    catch (err) { console.error('Topbar action failed:', err); }
+    finally {
+      // The native Zebar WM provider can occasionally stop publishing after a
+      // burst of events. At the end of an explicit click, resubscribe once so
+      // the topbar always catches up with the real Komorebi state.
+      await refreshWorkspaceProvider();
+    }
+  });
 }
 
 // ----- Native providers ------------------------------------------------------
@@ -472,6 +479,21 @@ workspaceProvider.onOutput(output => {
   renderWorkspaces(output);
 });
 workspaceProvider.onError(err => console.error('Native komorebi provider error:', err));
+
+let workspaceProviderRestart = null;
+function refreshWorkspaceProvider() {
+  if (workspaceProviderRestart) return workspaceProviderRestart;
+  workspaceProviderRestart = Promise.resolve()
+    .then(() => workspaceProvider.restart())
+    .catch(err => console.error('Could not refresh workspace provider:', err))
+    .finally(() => { workspaceProviderRestart = null; });
+  return workspaceProviderRestart;
+}
+
+// A click anywhere on the topbar is also a cheap recovery point: the first
+// pointer event resubscribes the workspace stream before the action's own
+// refresh, so stale state cannot leave a button looking unresponsive.
+window.addEventListener('pointerdown', () => { void refreshWorkspaceProvider(); }, { capture: true });
 
 const HIDDEN_TRAY_EXES = new Set(['explorer.exe', 'zebar.exe', 'thide.exe', 'flow.launcher.exe', 'flowlauncher.exe']);
 // Windows notification-area icons for volume and battery duplicate the bar's
