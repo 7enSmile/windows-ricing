@@ -52,12 +52,10 @@ function guardAction(...args) {
   guardActionQueue = guardActionQueue.then(async () => {
     try { await guardExec(...args); }
     catch (err) { console.error('Topbar action failed:', err); }
-    finally {
-      // The native Zebar WM provider can occasionally stop publishing after a
-      // burst of events. At the end of an explicit click, resubscribe once so
-      // the topbar always catches up with the real Komorebi state.
-      await refreshWorkspaceProvider();
-    }
+    // Do not restart eagerly here. Closing a healthy subscription opens a gap
+    // in which Komorebi can drop zebar.sock as stale. Just verify that the
+    // provider reports the state change caused by this action.
+    armWorkspaceHealthCheck(WORKSPACE_HEALTH_GRACE_MS + 50);
   });
 }
 
@@ -196,9 +194,10 @@ startLanguageWatcher();
 // ----- Workspaces and running windows (event-driven) -------------------------
 // Zebar's built-in komorebi provider keeps a subscription socket to Komorebi.
 // It has no refresh interval: the provider blocks until Komorebi pushes a
-// changed state. We add no polling or timers here. Icons are cached by exe
-// (or by the real app behind a UWP ApplicationFrameHost window); the existing
-// snapshot backend is invoked only for an app not in the cache.
+// changed state. There is no polling timer. Icons are cached by exe (or by the
+// real app behind a UWP ApplicationFrameHost window); the snapshot backend is
+// called for an uncached app icon, once at startup, and only while the native
+// workspace stream is stalled as described at armWorkspaceHealthCheck below.
 const WORKSPACE_ICON_CACHE_KEY = 'komorebi-omarchy.window-icons.v1';
 const UWP_HOST_EXE = 'applicationframehost.exe';
 let workspaceIconRequestInFlight = false;
@@ -209,9 +208,10 @@ let lastWorkspaceSignature = '';
 let workspaceRevision = 0;
 let lastWorkspaceOutputAt = 0;
 let workspaceHealthTimer = null;
-let workspaceLastHealthRestart = 0;
+let workspaceFallbackActive = false;
+let workspaceSnapshotPromise = null;
+let workspaceSnapshotRequestedAgain = false;
 const WORKSPACE_HEALTH_GRACE_MS = 250;
-const WORKSPACE_RESTART_COOLDOWN_MS = 1000;
 const windowIconCache = loadWindowIconCache();
 const windowIconKeysByHwnd = new Map();
 
@@ -486,6 +486,8 @@ function renderWorkspaces(output) {
 
 const workspaceProvider = zebar.createProvider({ type: 'komorebi' });
 workspaceProvider.onOutput(output => {
+  // Native push is authoritative again if it recovers by itself.
+  workspaceFallbackActive = false;
   workspaceRevision += 1;
   lastWorkspaceOutputAt = Date.now();
   lastWorkspaceOutput = output;
@@ -493,22 +495,52 @@ workspaceProvider.onOutput(output => {
 });
 workspaceProvider.onError(err => console.error('Native komorebi provider error:', err));
 
-let workspaceProviderRestart = null;
-function refreshWorkspaceProvider() {
-  if (workspaceProviderRestart) return workspaceProviderRestart;
-  workspaceProviderRestart = Promise.resolve()
-    .then(() => workspaceProvider.restart())
-    .catch(err => console.error('Could not refresh workspace provider:', err))
-    .finally(() => { workspaceProviderRestart = null; });
-  return workspaceProviderRestart;
+// Fallback reads one read-only snapshot. Calls are coalesced: focus events that
+// arrive during a read request one more pass, with at most one PowerShell child.
+async function refreshWorkspaceStateFromBackend() {
+  if (workspaceSnapshotPromise) {
+    workspaceSnapshotRequestedAgain = true;
+    return workspaceSnapshotPromise;
+  }
+  workspaceSnapshotPromise = (async () => {
+    try {
+      do {
+        workspaceSnapshotRequestedAgain = false;
+        try {
+          const snapshot = await backend('-Action', 'workspace-snapshot');
+          if (!snapshot || !snapshot.currentMonitor) continue;
+          workspaceRevision += 1;
+          lastWorkspaceOutputAt = Date.now();
+          lastWorkspaceOutput = snapshot;
+          renderWorkspaces(snapshot);
+        } catch (err) {
+          console.error('Could not read workspace snapshot:', err);
+          break;
+        }
+      } while (workspaceSnapshotRequestedAgain);
+    } finally {
+      workspaceSnapshotPromise = null;
+    }
+  })();
+  return workspaceSnapshotPromise;
 }
 
 // WinKeyGuard sees foreground changes independently of Zebar. After such an
 // event (or resume from sleep), the native Komorebi provider should publish a
 // new state promptly. If its output revision did not move during the one-shot
-// grace window, the subscription is stale and is recreated. There is no
-// periodic timer: checks run only after a real focus event or power resume.
-function noteWorkspaceForegroundEvent(kind) {
+// grace window, the native push stream is stale: switch to read-only snapshots
+// driven by the same events. Do not close/restart its socket: that caused a race
+// where Komorebi dropped the subscription. A later native output ends fallback.
+// No periodic timer exists; checks run only after real events or topbar actions.
+function armWorkspaceHealthCheck(graceMs) {
+  if (workspaceFallbackActive) {
+    if (workspaceHealthTimer !== null) {
+      clearTimeout(workspaceHealthTimer);
+      workspaceHealthTimer = null;
+    }
+    void refreshWorkspaceStateFromBackend();
+    return;
+  }
   const revisionAtEvent = workspaceRevision;
   const eventAt = Date.now();
   if (workspaceHealthTimer !== null) clearTimeout(workspaceHealthTimer);
@@ -518,17 +550,20 @@ function noteWorkspaceForegroundEvent(kind) {
     // Delivery may arrive before the independent foreground notification.
     // A state emitted around this same event means the provider is healthy.
     if (lastWorkspaceOutputAt >= eventAt - 200) return;
-    const now = Date.now();
-    if (now - workspaceLastHealthRestart < WORKSPACE_RESTART_COOLDOWN_MS) return;
-    workspaceLastHealthRestart = now;
-    void refreshWorkspaceProvider();
-  }, kind === 'resume' ? WORKSPACE_HEALTH_GRACE_MS + 100 : WORKSPACE_HEALTH_GRACE_MS);
+    workspaceFallbackActive = true;
+    void refreshWorkspaceStateFromBackend();
+  }, graceMs);
 }
 
-// A click anywhere on the topbar is also a cheap recovery point: the first
-// pointer event resubscribes the workspace stream before the action's own
-// refresh, so stale state cannot leave a button looking unresponsive.
-window.addEventListener('pointerdown', () => { void refreshWorkspaceProvider(); }, { capture: true });
+function noteWorkspaceForegroundEvent(kind) {
+  armWorkspaceHealthCheck(kind === 'resume' ? WORKSPACE_HEALTH_GRACE_MS + 100 : WORKSPACE_HEALTH_GRACE_MS);
+}
+
+// Also seed the initial snapshot once. This covers a cold Zebar start where
+// the native provider has not emitted anything yet; normal push events replace
+// it immediately and switch the fallback flag off.
+workspaceFallbackActive = true;
+void refreshWorkspaceStateFromBackend();
 
 const HIDDEN_TRAY_EXES = new Set(['explorer.exe', 'zebar.exe', 'thide.exe', 'flow.launcher.exe', 'flowlauncher.exe']);
 // Windows notification-area icons for volume and battery duplicate the bar's

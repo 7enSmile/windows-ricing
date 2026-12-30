@@ -2,7 +2,7 @@
 # Windows PowerShell 5.1 compatible: WinRT Bluetooth projection requires it.
 param(
     [ValidateSet(
-        'snapshot', 'battery-status', 'bluetooth', 'bluetooth-devices', 'bluetooth-toggle',
+        'snapshot', 'workspace-snapshot', 'battery-status', 'bluetooth', 'bluetooth-devices', 'bluetooth-toggle',
         'wifi-state', 'wifi-toggle', 'wifi-connect', 'focus', 'focus-workspace', 'launch-pinned',
         'audio-default', 'power-lock', 'power-sleep', 'power-signout',
         'power-restart', 'power-shutdown', 'switch-language'
@@ -440,6 +440,72 @@ public class KomoAudioPolicy {
 if ($Action -eq 'snapshot') {
     $windows = @(Get-OpenWindows)
     [ordered]@{ windows = $windows } | ConvertTo-Json -Depth 6 -Compress
+    exit 0
+}
+
+if ($Action -eq 'workspace-snapshot') {
+    # Emergency seed only: Zebar's native Komorebi provider reconnects after a
+    # restart but does not push its initial state until the next notification.
+    # Return the same workspace shape the widget normally reads from it.
+    $state = Read-KomorebiState
+    if (-not $state) {
+        [ordered]@{ ok = $false; error = 'Komorebi state is unavailable' } | ConvertTo-Json -Compress
+        exit 1
+    }
+    $focusedIndex = 0
+    $focusedRaw = @(& $komorebic query focused-workspace-index 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $focusedRaw.Count -gt 0 -and ([string]$focusedRaw[0]).Trim() -match '^\d+$') {
+        $focusedIndex = [int]([string]$focusedRaw[0]).Trim()
+    }
+    $monitors = @()
+    foreach ($monitor in @($state.monitors.elements)) {
+        $workspaces = @()
+        foreach ($workspace in @($monitor.workspaces.elements)) {
+            $tilingContainers = @()
+            foreach ($container in @($workspace.containers.elements)) {
+                $containerWindows = @()
+                foreach ($win in @($container.windows.elements)) {
+                    $containerWindows += [ordered]@{ hwnd = [long]$win.hwnd; title = [string]$win.title; exe = [string]$win.exe }
+                }
+                $tilingContainers += [ordered]@{ windows = $containerWindows }
+            }
+            $floatingWindows = @()
+            if ($null -ne $workspace.floating_windows) {
+                foreach ($floating in @($workspace.floating_windows.elements)) {
+                    if ($null -ne $floating.windows -and $null -ne $floating.windows.elements) {
+                        foreach ($win in @($floating.windows.elements)) {
+                            $floatingWindows += [ordered]@{ hwnd = [long]$win.hwnd; title = [string]$win.title; exe = [string]$win.exe }
+                        }
+                    }
+                    elseif ($floating.hwnd) {
+                        $floatingWindows += [ordered]@{ hwnd = [long]$floating.hwnd; title = [string]$floating.title; exe = [string]$floating.exe }
+                    }
+                }
+            }
+            $monocleContainer = $null
+            if ($null -ne $workspace.monocle_container) {
+                $monocleWindows = @()
+                foreach ($win in @($workspace.monocle_container.windows.elements)) {
+                    $monocleWindows += [ordered]@{ hwnd = [long]$win.hwnd; title = [string]$win.title; exe = [string]$win.exe }
+                }
+                $monocleContainer = [ordered]@{ windows = $monocleWindows }
+            }
+            $maximizedWindow = $null
+            if ($null -ne $workspace.maximized_window -and $workspace.maximized_window.hwnd) {
+                $maximizedWindow = [ordered]@{ hwnd = [long]$workspace.maximized_window.hwnd; title = [string]$workspace.maximized_window.title; exe = [string]$workspace.maximized_window.exe }
+            }
+            $workspaces += [ordered]@{
+                name = [string]$workspace.name
+                tilingContainers = $tilingContainers
+                floatingWindows = $floatingWindows
+                monocleContainer = $monocleContainer
+                maximizedWindow = $maximizedWindow
+            }
+        }
+        $monitors += [ordered]@{ focusedWorkspaceIndex = $focusedIndex; workspaces = $workspaces }
+    }
+    [ordered]@{ currentMonitor = $monitors[0]; focusedMonitor = $monitors[0]; allMonitors = $monitors } |
+        ConvertTo-Json -Depth 16 -Compress
     exit 0
 }
 
