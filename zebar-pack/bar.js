@@ -154,12 +154,17 @@ async function startLanguageWatcher() {
       while ((newline = languageBuffer.indexOf('\n')) >= 0) {
         const line = languageBuffer.slice(0, newline).trim();
         languageBuffer = languageBuffer.slice(newline + 1);
-        if (!line.startsWith('LAYOUT ')) continue;
-        const layout = line.slice(7).trim();
-        if (!layout) continue;
-        languageWatcherFailures = 0;
-        stopLanguageFallback();
-        renderKeyboard({ layout });
+        if (line.startsWith('LAYOUT ')) {
+          const layout = line.slice(7).trim();
+          if (!layout) continue;
+          languageWatcherFailures = 0;
+          stopLanguageFallback();
+          renderKeyboard({ layout });
+        } else if (line.startsWith('FOCUS ')) {
+          if (line.slice(6).trim()) noteWorkspaceForegroundEvent('focus');
+        } else if (line === 'RESUME') {
+          noteWorkspaceForegroundEvent('resume');
+        }
       }
       if (languageBuffer.length > 4096) languageBuffer = '';
     });
@@ -201,6 +206,12 @@ const pendingWorkspaceIconKeys = new Set();
 const requestedWorkspaceIconKeys = new Set();
 let lastWorkspaceOutput = null;
 let lastWorkspaceSignature = '';
+let workspaceRevision = 0;
+let lastWorkspaceOutputAt = 0;
+let workspaceHealthTimer = null;
+let workspaceLastHealthRestart = 0;
+const WORKSPACE_HEALTH_GRACE_MS = 250;
+const WORKSPACE_RESTART_COOLDOWN_MS = 1000;
 const windowIconCache = loadWindowIconCache();
 const windowIconKeysByHwnd = new Map();
 
@@ -475,6 +486,8 @@ function renderWorkspaces(output) {
 
 const workspaceProvider = zebar.createProvider({ type: 'komorebi' });
 workspaceProvider.onOutput(output => {
+  workspaceRevision += 1;
+  lastWorkspaceOutputAt = Date.now();
   lastWorkspaceOutput = output;
   renderWorkspaces(output);
 });
@@ -488,6 +501,28 @@ function refreshWorkspaceProvider() {
     .catch(err => console.error('Could not refresh workspace provider:', err))
     .finally(() => { workspaceProviderRestart = null; });
   return workspaceProviderRestart;
+}
+
+// WinKeyGuard sees foreground changes independently of Zebar. After such an
+// event (or resume from sleep), the native Komorebi provider should publish a
+// new state promptly. If its output revision did not move during the one-shot
+// grace window, the subscription is stale and is recreated. There is no
+// periodic timer: checks run only after a real focus event or power resume.
+function noteWorkspaceForegroundEvent(kind) {
+  const revisionAtEvent = workspaceRevision;
+  const eventAt = Date.now();
+  if (workspaceHealthTimer !== null) clearTimeout(workspaceHealthTimer);
+  workspaceHealthTimer = setTimeout(() => {
+    workspaceHealthTimer = null;
+    if (workspaceRevision !== revisionAtEvent) return;
+    // Delivery may arrive before the independent foreground notification.
+    // A state emitted around this same event means the provider is healthy.
+    if (lastWorkspaceOutputAt >= eventAt - 200) return;
+    const now = Date.now();
+    if (now - workspaceLastHealthRestart < WORKSPACE_RESTART_COOLDOWN_MS) return;
+    workspaceLastHealthRestart = now;
+    void refreshWorkspaceProvider();
+  }, kind === 'resume' ? WORKSPACE_HEALTH_GRACE_MS + 100 : WORKSPACE_HEALTH_GRACE_MS);
 }
 
 // A click anywhere on the topbar is also a cheap recovery point: the first

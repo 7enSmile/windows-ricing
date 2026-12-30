@@ -14,6 +14,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using Microsoft.Win32;
 
 static class WinKeyGuard
 {
@@ -602,6 +603,23 @@ static class WinKeyGuard
         }
     }
 
+    private static void PublishControl(string line)
+    {
+        try
+        {
+            lock (layoutLock)
+            {
+                if (layoutOutput == null) return;
+                layoutOutput.Write(line + "\n");
+                layoutOutput.Flush();
+            }
+        }
+        catch (Exception error)
+        {
+            if (DebugMode) Log("control publish failed: " + error.Message);
+        }
+    }
+
     // The timer is one-shot. It is armed only in response to real input or a
     // foreground-window event and is never a periodic poll.
     private static void ScheduleLayoutCheck(int delayMs)
@@ -621,8 +639,16 @@ static class WinKeyGuard
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
     {
         RememberForeground(hwnd);
+        if (hwnd != IntPtr.Zero) PublishControl("FOCUS " + hwnd.ToInt64());
         // Let the newly activated window finish its layout setup, then read it.
         ScheduleLayoutCheck(80);
+    }
+
+    private static void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        PublishControl("RESUME");
+        if (DebugMode) Log("power resumed");
     }
 
     // Local request/response endpoint for Switch-InputLanguage.ps1. Keeping
@@ -784,6 +810,7 @@ static class WinKeyGuard
             {
                 layoutOutput = null;
             }
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
             Thread commandThread = new Thread(ReadCommands);
             commandThread.IsBackground = true;
             commandThread.Start();
@@ -807,6 +834,7 @@ static class WinKeyGuard
                 if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
                 if (layoutTimer != null) layoutTimer.Dispose();
                 if (layoutHotkeyTimer != null) layoutHotkeyTimer.Dispose();
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             }
         }
     }
