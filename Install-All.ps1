@@ -53,6 +53,7 @@ $FlowThemesDir = Join-Path $env:APPDATA 'FlowLauncher\Themes'
 $FlowThemeName = 'Komorebi Omarchy'
 $FlowThemeSource = Join-Path $Root 'flow-launcher\Komorebi Omarchy.xaml'
 $FlowThemeDest = Join-Path $FlowThemesDir 'Komorebi Omarchy.xaml'
+$FlowHotkey = 'Ctrl + Alt + Space'
 $ZebarExe = Join-Path $env:ProgramFiles 'glzr.io\Zebar\zebar.exe'
 $Komorebic = Join-Path $env:ProgramFiles 'komorebi\bin\komorebic.exe'
 $KomorebiStart = Join-Path $env:ProgramFiles 'komorebi\bin\komorebic-no-console.exe'
@@ -275,7 +276,6 @@ $required = @(
     (Join-Path $Stage 'Toggle-Scratchpad.ps1'),
     (Join-Path $Stage 'Switch-InputLanguage.ps1'),
     (Join-Path $Stage 'Restart-KomorebiHotkeys.ps1'),
-    (Join-Path $Stage 'Open-FlowLauncher.ps1'),
     (Join-Path $Stage 'Bar-Backend.ps1'),
     $LauncherScriptSource,
     $LauncherHostSource,
@@ -347,7 +347,7 @@ Write-Host '  резервные копии проверены'
 Write-Step 'Установка конфигурации Komorebi, whkd и вспомогательных скриптов'
 Install-KomorebiConfig (Join-Path $Stage 'komorebi.json') (Join-Path $HomeDir 'komorebi.json') 'komorebi.json'
 Install-TemplateFile (Join-Path $Stage 'whkdrc') $WhkdConfig 'whkdrc'
-foreach ($name in 'Toggle-Scratchpad.ps1', 'Switch-InputLanguage.ps1', 'Restart-KomorebiHotkeys.ps1', 'Open-FlowLauncher.ps1', 'Bar-Backend.ps1', 'Start-Omarchy.ps1', 'OmarchyLauncher.cs', 'NoTitlebarMaximize.cs', 'WinKeyGuard.cs') {
+foreach ($name in 'Toggle-Scratchpad.ps1', 'Switch-InputLanguage.ps1', 'Restart-KomorebiHotkeys.ps1', 'Bar-Backend.ps1', 'Start-Omarchy.ps1', 'OmarchyLauncher.cs', 'NoTitlebarMaximize.cs', 'WinKeyGuard.cs') {
     Install-TemplateFile (Join-Path $Stage $name) (Join-Path $ConfigDir $name)
 }
 # Static offsets make the old polling guard unnecessary; remove its files if
@@ -404,6 +404,7 @@ if (Test-Path -LiteralPath $FlowSettings -PathType Leaf) {
     }
     $flow = Get-Content -Raw -LiteralPath $FlowSettings | ConvertFrom-Json
     $flow.Theme = $FlowThemeName
+    $flow.Hotkey = $FlowHotkey
     $flow.ColorScheme = 'Dark'
     $flow.BackdropType = 0
     $flow.UseSound = $false
@@ -423,7 +424,7 @@ if (Test-Path -LiteralPath $FlowSettings -PathType Leaf) {
     $flow.WindowSize = 620
     $flow.WindowHeightSize = 42
     $flow | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $FlowSettings -Encoding utf8
-    Write-Host '  тема Komorebi Omarchy, шрифт JetBrainsMono NF, звук открытия выключен'
+    Write-Host '  тема Komorebi Omarchy, встроенная клавиша Flow Ctrl + Alt + Space, шрифт JetBrainsMono NF, звук открытия выключен'
 } else {
     Write-Warning 'Flow Launcher ещё ни разу не запускался: Settings.json отсутствует. Тема установлена, но настройки примените после первого запуска, повторив Install-All.ps1.'
 }

@@ -25,6 +25,9 @@ static class WinKeyGuard
     private const int WM_SYSKEYUP = 0x0105;
     private const uint VK_LWIN = 0x5B;
     private const uint VK_RWIN = 0x5C;
+    private const uint VK_CONTROL = 0x11;
+    private const uint VK_MENU = 0x12;
+    private const uint VK_SPACE = 0x20;
     private const uint VK_MASK = 0xE8;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
@@ -34,6 +37,7 @@ static class WinKeyGuard
     private const int SW_RESTORE = 9;
     private const string LanguagePipeName = "KomorebiInputLanguage";
     private const ulong ReleaseMarker = 0x57494E4B45594755UL; // "WINKEYGU"
+    private const ulong FlowHotkeyMarker = 0x464C4F57484B31UL; // "FLOWHK1"
     private static readonly bool DebugMode =
         Environment.GetEnvironmentVariable("KOMOREBI_WINKEY_GUARD_DEBUG") == "1";
 
@@ -87,6 +91,9 @@ static class WinKeyGuard
 
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -552,6 +559,10 @@ static class WinKeyGuard
     {
         try
         {
+            if (args.Length == 1 && args[0] == "send-flow-hotkey")
+            {
+                return SendFlowHotkey();
+            }
             if (args.Length == 2 && args[0] == "focus-workspace")
             {
                 int workspaceIndex;
@@ -577,6 +588,49 @@ static class WinKeyGuard
             if (DebugMode) Log("one-shot failed: " + error.Message);
             return 1;
         }
+    }
+
+    private static bool IsKeyDown(uint vk)
+    {
+        return (GetAsyncKeyState((int)vk) & 0x8000) != 0;
+    }
+
+    // whkd sees Win+Space on its key-down. Let the physical Win and Space keys
+    // come up first, then emit Flow's own native Ctrl+Alt+Space combination.
+    // Flow Launcher registers and handles that hotkey itself through NHotkey;
+    // this helper only remaps the reserved Windows chord to it.
+    private static int SendFlowHotkey()
+    {
+        Stopwatch wait = Stopwatch.StartNew();
+        while (wait.ElapsedMilliseconds < 1000)
+        {
+            if (!IsKeyDown(VK_LWIN) && !IsKeyDown(VK_RWIN) && !IsKeyDown(VK_SPACE) &&
+                !IsKeyDown(VK_CONTROL) && !IsKeyDown(VK_MENU))
+            {
+                break;
+            }
+            Thread.Sleep(5);
+        }
+        if (IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN) || IsKeyDown(VK_SPACE) ||
+            IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU))
+        {
+            return 3;
+        }
+
+        UIntPtr marker = new UIntPtr(FlowHotkeyMarker);
+        Thread.Sleep(12);
+        keybd_event((byte)VK_CONTROL, 0, 0, marker);
+        Thread.Sleep(6);
+        keybd_event((byte)VK_MENU, 0, 0, marker);
+        Thread.Sleep(6);
+        keybd_event((byte)VK_SPACE, 0, 0, marker);
+        Thread.Sleep(18);
+        keybd_event((byte)VK_SPACE, 0, KEYEVENTF_KEYUP, marker);
+        Thread.Sleep(6);
+        keybd_event((byte)VK_MENU, 0, KEYEVENTF_KEYUP, marker);
+        Thread.Sleep(6);
+        keybd_event((byte)VK_CONTROL, 0, KEYEVENTF_KEYUP, marker);
+        return 0;
     }
 
     private static void PublishLayout(bool force)

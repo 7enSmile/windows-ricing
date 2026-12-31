@@ -74,8 +74,8 @@ public static class OmarchyShellProbe {
         Write-StartupLog 'titlebar maximize guard already running'
     }
 
-    # Keep Flow Launcher warm in the background so Win + Space shows its window
-    # immediately instead of paying the cold WPF/plugin startup cost.
+    # Keep Flow Launcher warm in the background so its native Ctrl+Alt+Space
+    # hotkey (invoked by Win + Space through WinKeyGuard) opens it immediately.
     if (-not (Get-Process -Name 'Flow.Launcher' -ErrorAction SilentlyContinue)) {
         if (Test-Path -LiteralPath $flow) {
             Start-Process -FilePath $flow -WorkingDirectory (Split-Path -Parent $flow) -WindowStyle Hidden

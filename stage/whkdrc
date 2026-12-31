@@ -7,7 +7,8 @@
 .shell pwsh
 
 # ----- Omarchy menu -> Flow Launcher ------------------------------------------
-win + space             : & '{{USER_HOME}}\.config\komorebi-omarchy\Open-FlowLauncher.ps1'
+# Flow itself owns Ctrl+Alt+Space; send that native hotkey when Win+Space is hit.
+win + space             : & '{{USER_HOME}}\.config\komorebi-omarchy\Komorebi-WinKeyGuard.exe' send-flow-hotkey
 win + k                 : komorebic toggle-shortcuts
 
 # ----- Close / minimize / window state --------------------------------------
