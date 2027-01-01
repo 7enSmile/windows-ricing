@@ -28,6 +28,7 @@ static class WinKeyGuard
     private const uint VK_CONTROL = 0x11;
     private const uint VK_MENU = 0x12;
     private const uint VK_SPACE = 0x20;
+    private const uint VK_F4 = 0x73;
     private const uint VK_MASK = 0xE8;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
@@ -196,6 +197,7 @@ static class WinKeyGuard
     private static readonly HashSet<uint> heldModifiers = new HashSet<uint>();
     private static bool layoutChordActive;
     private static bool layoutChordInvalid;
+    private static bool altF4ProtectedDown;
     private static int layoutChordKind;
     private static IntPtr chordTargetWindow = IntPtr.Zero;
     private static IntPtr chordTargetBaseline = IntPtr.Zero;
@@ -426,6 +428,14 @@ static class WinKeyGuard
         return false;
     }
 
+    private static bool IsZebarWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        uint processId;
+        GetWindowThreadProcessId(hwnd, out processId);
+        return processId != 0 && IsZebarUiProcess(processId);
+    }
+
     private static bool IsExternalTarget(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return false;
@@ -603,15 +613,10 @@ static class WinKeyGuard
     private static int CloseFocusedWindowSafely(IntPtr target)
     {
         if (target == IntPtr.Zero) target = GetForegroundWindow();
-        if (target != IntPtr.Zero)
+        if (IsZebarWindow(target))
         {
-            uint processId;
-            GetWindowThreadProcessId(target, out processId);
-            if (processId != 0 && IsZebarUiProcess(processId))
-            {
-                if (DebugMode) Log("protected close skipped zebar hwnd=" + target.ToInt64());
-                return 0;
-            }
+            if (DebugMode) Log("protected close skipped zebar hwnd=" + target.ToInt64());
+            return 0;
         }
         return RunKomorebic("close");
     }
@@ -878,6 +883,41 @@ static class WinKeyGuard
             bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
             bool isWin = IsWinKey(data.vkCode);
             bool synthetic = data.vkCode == VK_MASK || data.dwExtraInfo.ToUInt64() == ReleaseMarker;
+            if (!synthetic && data.vkCode == VK_F4)
+            {
+                if (down)
+                {
+                    bool altHeld = (GetAsyncKeyState((int)VK_MENU) & 0x8000) != 0;
+                    if (!altHeld)
+                    {
+                        foreach (uint held in heldModifiers)
+                        {
+                            if (ModifierFamily(held) == 3) { altHeld = true; break; }
+                        }
+                    }
+                    if (!altHeld)
+                    {
+                        altF4ProtectedDown = false;
+                    }
+                    else
+                    {
+                        IntPtr foreground = GetForegroundWindow();
+                        if (IsZebarWindow(foreground))
+                        {
+                            bool first = !altF4ProtectedDown;
+                            altF4ProtectedDown = true;
+                            if (first && DebugMode) Log("protected Alt+F4 skipped zebar hwnd=" + foreground.ToInt64());
+                            return new IntPtr(1);
+                        }
+                        altF4ProtectedDown = false;
+                    }
+                }
+                else if (up && altF4ProtectedDown)
+                {
+                    altF4ProtectedDown = false;
+                    return new IntPtr(1);
+                }
+            }
             if (!synthetic)
             {
                 TrackLayoutChord(data.vkCode, down);
