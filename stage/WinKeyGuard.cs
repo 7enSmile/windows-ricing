@@ -68,6 +68,22 @@ static class WinKeyGuard
         public int y;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -88,6 +104,18 @@ static class WinKeyGuard
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32First(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32Next(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
@@ -350,6 +378,54 @@ static class WinKeyGuard
     // The Zebar bar/panels, this guard and the desktop shell are not text
     // targets. When one of them owns the foreground, language operations must
     // still apply to the last real application window.
+    private static uint ParentProcessId(uint processId)
+    {
+        IntPtr snapshot = CreateToolhelp32Snapshot(0x2, 0);
+        if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return 0;
+        try
+        {
+            PROCESSENTRY32 entry = new PROCESSENTRY32();
+            entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+            if (!Process32First(snapshot, ref entry)) return 0;
+            do
+            {
+                if (entry.th32ProcessID == processId) return entry.th32ParentProcessID;
+            } while (Process32Next(snapshot, ref entry));
+            return 0;
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+    }
+
+    // The Tauri window belongs to zebar.exe. Its WebView content and popup
+    // panels can be owned by child msedgewebview2.exe processes instead, so
+    // checking only the executable name of the top-level window was not enough.
+    private static bool IsZebarUiProcess(uint processId)
+    {
+        uint current = processId;
+        for (int depth = 0; depth < 4 && current != 0; depth++)
+        {
+            try
+            {
+                using (Process process = Process.GetProcessById((int)current))
+                {
+                    if (string.Equals(process.ProcessName, "zebar", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (!string.Equals(process.ProcessName, "msedgewebview2", StringComparison.OrdinalIgnoreCase)) return false;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+            uint parent = ParentProcessId(current);
+            if (parent == 0 || parent == current) return false;
+            current = parent;
+        }
+        return false;
+    }
+
     private static bool IsExternalTarget(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return false;
@@ -357,15 +433,7 @@ static class WinKeyGuard
         GetWindowThreadProcessId(hwnd, out processId);
         if (processId == 0) return false;
         if (processId == (uint)Process.GetCurrentProcess().Id) return false;
-        try
-        {
-            string name = Process.GetProcessById((int)processId).ProcessName;
-            if (string.Equals(name, "zebar", StringComparison.OrdinalIgnoreCase)) return false;
-        }
-        catch
-        {
-            return false;
-        }
+        if (IsZebarUiProcess(processId)) return false;
         string cls = WindowClass(hwnd);
         return cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" &&
             cls != "Shell_SecondaryTrayWnd" && cls != "NotifyIconOverflowWindow" &&
@@ -529,6 +597,25 @@ static class WinKeyGuard
         return 7;
     }
 
+    // Win+Q/Win+W must never close the Zebar bar or one of its panels. The
+    // optional hwnd is only for a read-only classification test; the hotkey
+    // uses the real foreground window.
+    private static int CloseFocusedWindowSafely(IntPtr target)
+    {
+        if (target == IntPtr.Zero) target = GetForegroundWindow();
+        if (target != IntPtr.Zero)
+        {
+            uint processId;
+            GetWindowThreadProcessId(target, out processId);
+            if (processId != 0 && IsZebarUiProcess(processId))
+            {
+                if (DebugMode) Log("protected close skipped zebar hwnd=" + target.ToInt64());
+                return 0;
+            }
+        }
+        return RunKomorebic("close");
+    }
+
     private static int RelayGuardCommand(string command, string okPrefix)
     {
         try
@@ -580,6 +667,16 @@ static class WinKeyGuard
             if (args.Length == 1 && args[0] == "switch-language")
             {
                 return RelayGuardCommand("switch", "OK");
+            }
+            if (args.Length == 1 && args[0] == "close-protected")
+            {
+                return CloseFocusedWindowSafely(IntPtr.Zero);
+            }
+            if (args.Length == 2 && args[0] == "close-protected")
+            {
+                long hwnd;
+                if (!long.TryParse(args[1], out hwnd)) return 2;
+                return CloseFocusedWindowSafely(new IntPtr(hwnd));
             }
             return 2;
         }
