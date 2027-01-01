@@ -87,12 +87,10 @@ public static class OmarchyShellProbe {
         Write-StartupLog 'Flow Launcher already running'
     }
 
-    $startedKomorebi = $false
     if (-not (Get-Process -Name komorebi -ErrorAction SilentlyContinue)) {
         if (Test-Path -LiteralPath $komorebic) {
             Start-Process -FilePath $komorebic -ArgumentList 'start --whkd' -WindowStyle Hidden
             Write-StartupLog 'komorebic start --whkd requested'
-            $startedKomorebi = $true
         } else {
             Write-StartupLog ('komorebic missing: ' + $komorebic)
         }
@@ -104,13 +102,6 @@ public static class OmarchyShellProbe {
     # enumerates tray icons. Zebar itself spawns WinKeyGuard, which supplies
     # both the lone-Win mask and layout events.
     Start-Sleep -Milliseconds 3500
-    if ($startedKomorebi -and (Get-Process -Name komorebi -ErrorAction SilentlyContinue)) {
-        # Komorebi starts with titlebar removal disabled. The static rule only
-        # whitelists applications, so switch the process-wide removal flag on
-        # once for every fresh instance started by this logon launcher.
-        & $komorebic toggle-title-bars 2>&1 | Out-Null
-        Write-StartupLog 'titlebar removal enabled'
-    }
     if (-not (Get-Process -Name zebar -ErrorAction SilentlyContinue)) {
         if (Test-Path -LiteralPath $zebar) {
             $arguments = 'startup --config-dir "' + $zebarDir + '"'

@@ -69,20 +69,6 @@
       }
     ]
   ],
-  "remove_titlebar_applications": [
-    [
-      {
-        "kind": "Exe",
-        "id": ".*",
-        "matching_strategy": "Regex"
-      },
-      {
-        "kind": "Class",
-        "id": "Progman",
-        "matching_strategy": "DoesNotEqual"
-      }
-    ]
-  ],
   "object_name_change_applications": [
     {
       "kind": "Exe",
