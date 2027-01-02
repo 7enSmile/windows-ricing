@@ -40,7 +40,7 @@ static class WinKeyGuard
     private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     private const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
     private const int SW_RESTORE = 9;
-    private const int SW_SHOWNOACTIVATE = 4;
+    private const int SW_SHOW = 5;
     private const string LanguagePipeName = "KomorebiInputLanguage";
     private const ulong ReleaseMarker = 0x57494E4B45594755UL; // "WINKEYGU"
     private const ulong FlowHotkeyMarker = 0x464C4F57484B31UL; // "FLOWHK1"
@@ -869,12 +869,40 @@ static class WinKeyGuard
         ScheduleLayoutCheck(80);
     }
 
+    private static void RestoreAndRefocusWindow(IntPtr hwnd)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(800);
+        DateTime stableSince = DateTime.MinValue;
+        bool first = true;
+        while (DateTime.UtcNow < deadline && IsWindow(hwnd))
+        {
+            bool foreground = GetForegroundWindow() == hwnd;
+            if (first || !foreground || IsIconic(hwnd))
+            {
+                // SW_RESTORE on a maximized-but-not-iconic window would also undo
+                // its maximized state, so use SW_SHOW while it is not minimized.
+                ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+                SwitchToThisWindow(hwnd, true);
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                stableSince = DateTime.MinValue;
+            }
+            else
+            {
+                if (stableSince == DateTime.MinValue) stableSince = DateTime.UtcNow;
+                else if ((DateTime.UtcNow - stableSince).TotalMilliseconds >= 180) break;
+            }
+            first = false;
+            Thread.Sleep(15);
+        }
+        if (DebugMode) Log("minimize undone; foreground=" + GetForegroundWindow().ToInt64() + " target=" + hwnd.ToInt64());
+    }
+
     private static void OnMinimizeStart(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
     {
         if (!IsMinimizeProtectedWindow(hwnd)) return;
-        if (DebugMode) Log("minimize automatically undone hwnd=" + hwnd.ToInt64());
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        RestoreAndRefocusWindow(hwnd);
     }
 
     private static void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
