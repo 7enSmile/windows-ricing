@@ -14,7 +14,7 @@ win + k                 : komorebic toggle-shortcuts
 # ----- Close / minimize / window state --------------------------------------
 win + w                 : & '{{USER_HOME}}\.config\komorebi-omarchy\Komorebi-WinKeyGuard.exe' close-protected
 win + q                 : & '{{USER_HOME}}\.config\komorebi-omarchy\Komorebi-WinKeyGuard.exe' close-protected
-win + m                 : komorebic minimize
+win + m                 : & '{{USER_HOME}}\.config\komorebi-omarchy\Komorebi-WinKeyGuard.exe' minimize-protected
 
 win + t                 : komorebic toggle-float
 win + f                 : komorebic toggle-monocle
