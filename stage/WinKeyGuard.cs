@@ -28,6 +28,8 @@ static class WinKeyGuard
     private const uint VK_CONTROL = 0x11;
     private const uint VK_MENU = 0x12;
     private const uint VK_SPACE = 0x20;
+    private const uint VK_HOME = 0x24;
+    private const uint VK_D = 0x44;
     private const uint VK_M = 0x4D;
     private const uint VK_F4 = 0x73;
     private const uint VK_MASK = 0xE8;
@@ -203,6 +205,8 @@ static class WinKeyGuard
     private static bool layoutChordInvalid;
     private static bool altF4ProtectedDown;
     private static bool winMProtectedDown;
+    private static bool winDProtectedDown;
+    private static bool winHomeProtectedDown;
     private static int layoutChordKind;
     private static IntPtr chordTargetWindow = IntPtr.Zero;
     private static IntPtr chordTargetBaseline = IntPtr.Zero;
@@ -441,6 +445,24 @@ static class WinKeyGuard
         return processId != 0 && IsZebarUiProcess(processId);
     }
 
+    // All real user windows are protected from minimization. Exclude shell
+    // infrastructure, Komorebi border windows, our own process and invisible
+    // helper windows; UWP CoreWindow is an inner child of ApplicationFrameWindow.
+    private static bool IsMinimizeProtectedWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return false;
+        if (IsZebarWindow(hwnd)) return true;
+        uint processId;
+        GetWindowThreadProcessId(hwnd, out processId);
+        if (processId == 0 || processId == (uint)Process.GetCurrentProcess().Id) return false;
+        string cls = WindowClass(hwnd);
+        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+            cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+            cls == "Windows.UI.Core.CoreWindow" || cls.StartsWith("komoborder-", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return GetWindowTextLength(hwnd) > 0;
+    }
+
     private static bool IsExternalTarget(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return false;
@@ -629,12 +651,33 @@ static class WinKeyGuard
     private static int MinimizeFocusedWindowSafely(IntPtr target)
     {
         if (target == IntPtr.Zero) target = GetForegroundWindow();
-        if (IsZebarWindow(target))
+        if (DebugMode) Log("minimize denied hwnd=" + target.ToInt64());
+        return 0;
+    }
+
+    private static bool SuppressGlobalMinimizeHotkey(uint vk, bool down, bool up, bool winHeld,
+        ref bool suppressed, string name)
+    {
+        uint target = name == "Win+M" ? VK_M : name == "Win+D" ? VK_D : VK_HOME;
+        if (vk != target) return false;
+        if (down)
         {
-            if (DebugMode) Log("protected minimize skipped zebar hwnd=" + target.ToInt64());
-            return 0;
+            if (!winHeld)
+            {
+                suppressed = false;
+                return false;
+            }
+            bool first = !suppressed;
+            suppressed = true;
+            if (first && DebugMode) Log("minimize hotkey suppressed: " + name);
+            return true;
         }
-        return RunKomorebic("minimize");
+        if (up && suppressed)
+        {
+            suppressed = false;
+            return true;
+        }
+        return false;
     }
 
     private static int RelayGuardCommand(string command, string okPrefix)
@@ -829,8 +872,8 @@ static class WinKeyGuard
     private static void OnMinimizeStart(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
     {
-        if (!IsWindowVisible(hwnd) || !IsZebarWindow(hwnd)) return;
-        if (DebugMode) Log("protected minimize restored zebar hwnd=" + hwnd.ToInt64());
+        if (!IsMinimizeProtectedWindow(hwnd)) return;
+        if (DebugMode) Log("minimize automatically undone hwnd=" + hwnd.ToInt64());
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 
@@ -917,27 +960,15 @@ static class WinKeyGuard
             bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
             bool isWin = IsWinKey(data.vkCode);
             bool synthetic = data.vkCode == VK_MASK || data.dwExtraInfo.ToUInt64() == ReleaseMarker;
-            if (!synthetic && data.vkCode == VK_M)
+            if (!synthetic)
             {
                 bool winHeld = winDown ||
                     (GetAsyncKeyState((int)VK_LWIN) & 0x8000) != 0 ||
                     (GetAsyncKeyState((int)VK_RWIN) & 0x8000) != 0;
-                if (down)
-                {
-                    if (winHeld && IsZebarWindow(GetForegroundWindow()))
-                    {
-                        bool first = !winMProtectedDown;
-                        winMProtectedDown = true;
-                        if (first && DebugMode) Log("protected Win+M skipped for zebar foreground");
-                        return new IntPtr(1);
-                    }
-                    winMProtectedDown = false;
-                }
-                else if (up && winMProtectedDown)
-                {
-                    winMProtectedDown = false;
+                if (SuppressGlobalMinimizeHotkey(data.vkCode, down, up, winHeld, ref winMProtectedDown, "Win+M") ||
+                    SuppressGlobalMinimizeHotkey(data.vkCode, down, up, winHeld, ref winDProtectedDown, "Win+D") ||
+                    SuppressGlobalMinimizeHotkey(data.vkCode, down, up, winHeld, ref winHomeProtectedDown, "Win+Home"))
                     return new IntPtr(1);
-                }
             }
             if (!synthetic && data.vkCode == VK_F4)
             {
